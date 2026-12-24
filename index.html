@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
+  <meta name="theme-color" content="#0f1420" />
+  <meta name="description" content="محفظتي — تطبيق بسيط لإدارة الدخل والمصاريف والادخار والديون." />
+  <title>محفظتي</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="محفظتي" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <!-- شاشة الدخول -->
+  <section id="authView" class="auth hidden">
+    <div class="logo">👛</div>
+    <h1>محفظتي</h1>
+    <p class="sub">إدارة بسيطة لأموالك</p>
+    <div id="authBanner"></div>
+
+    <div class="seg" id="authTabs">
+      <button data-at="login" class="active">دخول</button>
+      <button data-at="register">حساب جديد</button>
+    </div>
+
+    <div class="field"><label>البريد الإلكتروني</label>
+      <input id="authEmail" type="email" inputmode="email" autocomplete="email" placeholder="example@mail.com" /></div>
+    <div class="field"><label>كلمة المرور</label>
+      <input id="authPass" type="password" autocomplete="current-password" placeholder="••••••" /></div>
+
+    <button id="authSubmit" class="btn">دخول</button>
+    <button id="authReset" class="btn ghost" style="margin-top:10px">نسيت كلمة المرور؟</button>
+    <p id="authMsg" class="small" style="text-align:center;margin-top:12px"></p>
+  </section>
+
+  <!-- التطبيق -->
+  <div id="appView" class="app hidden">
+    <header class="topbar">
+      <h1 id="screenTitle">محفظتي</h1>
+      <span id="syncBadge" class="sync off">—</span>
+    </header>
+
+    <main class="screen">
+      <div id="setupBanner"></div>
+      <section id="scr-home" class="scr"></section>
+      <section id="scr-tx" class="scr hidden"></section>
+      <section id="scr-budgets" class="scr hidden"></section>
+      <section id="scr-goals" class="scr hidden"></section>
+      <section id="scr-settings" class="scr hidden"></section>
+    </main>
+
+    <button id="fab" class="fab">＋ عملية</button>
+
+    <nav class="tabbar">
+      <button data-tab="home" class="active"><span class="ic">🏠</span>الرئيسية</button>
+      <button data-tab="tx"><span class="ic">📑</span>العمليات</button>
+      <button data-tab="budgets"><span class="ic">🎯</span>الميزانيات</button>
+      <button data-tab="goals"><span class="ic">🏦</span>أهداف وديون</button>
+      <button data-tab="settings"><span class="ic">⚙️</span>الإعدادات</button>
+    </nav>
+  </div>
+
+  <div id="modalRoot"></div>
+  <div id="toastRoot"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

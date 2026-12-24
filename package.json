@@ -1,0 +1,17 @@
+{
+  "name": "ma7fazti-tests",
+  "private": true,
+  "version": "1.0.0",
+  "description": "أدوات اختبار محلية فقط (محاكي Firestore واختبار القواعد). الموقع نفسه لا يحتاج أي build.",
+  "type": "module",
+  "scripts": {
+    "test:rules": "firebase emulators:exec --only firestore --project demo-ma7fazti \"node test/rules.test.mjs\"",
+    "serve": "firebase emulators:exec --only firestore --project demo-ma7fazti \"npx http-server -p 5000 -c-1 .\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.0.0",
+    "firebase-tools": "^13.35.1",
+    "playwright": "^1.66.1"
+  }
+}
