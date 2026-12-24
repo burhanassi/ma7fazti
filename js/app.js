@@ -448,7 +448,13 @@ function openTxForm(existing) {
     try {
       if (existing) await updateItem(state.uid, "tx", existing.id, data);
       else await addItem(state.uid, "tx", data);
-      closeModal(); toast("تم الحفظ ✓", "ok");
+      closeModal();
+      // انتقل إلى شهر العملية حتى تظهر فوراً بعد الحفظ
+      const savedMonth = monthKey(data.date);
+      const moved = savedMonth !== state.month;
+      state.month = savedMonth;
+      render();
+      toast(moved ? `تم الحفظ في ${monthLabel(savedMonth)} ✓` : "تم الحفظ ✓", "ok");
     } catch (e) { save.disabled = false; showSaveError(e); }
   }});
 
