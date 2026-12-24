@@ -10,12 +10,12 @@
 // =============================================================
 
 export const firebaseConfig = {
-  apiKey: "",                       // الصق القيمة هنا بين علامتي التنصيص
+  apiKey: "AIzaSyCz0NusV8VIhG7muvgaEr-QCJrIltnvWYE",
   authDomain: "ma7fazti-827bf.firebaseapp.com",
   projectId: "ma7fazti-827bf",
-  storageBucket: "ma7fazti-827bf.appspot.com",
-  messagingSenderId: "",            // الصق القيمة هنا
-  appId: ""                         // الصق القيمة هنا
+  storageBucket: "ma7fazti-827bf.firebasestorage.app",
+  messagingSenderId: "944903040709",
+  appId: "1:944903040709:web:fadecd25f1cbfd1eeacaac"
 };
 
 // لا تحتاج تعديل أي شيء آخر في هذا الملف.
