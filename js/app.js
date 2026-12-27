@@ -239,9 +239,20 @@ async function saveSetting(patch) {
 // =============================================================
 //  الإشعارات
 // =============================================================
+function isIOS() { return /iphone|ipad|ipod/i.test(navigator.userAgent); }
+function isStandalone() {
+  return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+}
 async function enableNotifications() {
-  if (!("Notification" in window)) { toast("متصفحك لا يدعم الإشعارات.", "err"); return false; }
+  if (!("Notification" in window)) {
+    if (isIOS() && !isStandalone())
+      toast("على الآيفون: أضف التطبيق إلى الشاشة الرئيسية ثم افتحه من هناك لتفعيل الإشعارات (iOS 16.4+).", "err");
+    else
+      toast("متصفحك لا يدعم الإشعارات. افتح الرابط في Chrome أو Safari (وليس داخل تطبيق آخر)، أو ثبّت التطبيق على الشاشة الرئيسية.", "err");
+    return false;
+  }
   let perm = Notification.permission;
+  if (perm === "denied") { toast("الإشعارات محظورة لهذا الموقع. فعّلها من إعدادات المتصفح للموقع ثم أعد المحاولة.", "err"); return false; }
   if (perm === "default") perm = await Notification.requestPermission();
   if (perm !== "granted") { toast("لم تُمنح صلاحية الإشعارات.", "err"); return false; }
   await saveSetting({ notify: true });
