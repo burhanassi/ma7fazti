@@ -4,18 +4,20 @@
 import {
   isConfigured, watchAuth, login, register, resetPassword, logout, arabicAuthError,
   addItem, updateItem, deleteItem, setItem, subscribe,
-  depositToGoal, payDebt, deleteTxReversing,
+  depositToGoal, payDebt, deleteTxReversing, restoreTx,
   readLegacyDoc, readMeta, writeMeta,
 } from "./firebase.js";
 import {
-  parseAmount, fmtMoneyS, todayStr, monthKey, addMonth, monthLabel,
-  summaryOf, spentByCategoryOf,
+  parseAmount, fmtMoneyS, fmtNum, todayStr, monthKey, addMonth, monthLabel,
+  summaryOf, spentByCategoryOf, recurringDue, recurringUpcoming,
 } from "./utils.js";
 
 // ---------- أدوات مساعدة ----------
 const $ = (id) => document.getElementById(id);
 const LEGACY_KEY = "my-finance-v1";
-const fmtMoney = (n) => fmtMoneyS(state.currency, n);
+const THEME_KEY = "mahfazti-theme";
+const fmtMoney = (n) => fmtMoneyS(state.currency, n, state.numerals);
+const nf = (n) => fmtNum(n, state.numerals);
 
 // بناء عناصر DOM بأمان (نستخدم textContent لمنع XSS)
 function el(tag, props = {}, children = []) {
@@ -48,10 +50,19 @@ const CUR_LIST = [["₪", "شيكل ₪"], ["JOD", "دينار JOD"], ["$", "د�
 // ---------- الحالة ----------
 const state = {
   uid: null, user: null, currency: "₪", month: monthKey(),
-  tx: [], budgets: [], goals: [], debts: [],
+  tx: [], budgets: [], goals: [], debts: [], recurring: [],
   tab: "home",
-  sync: { tx: {}, budgets: {}, goals: {}, debts: {}, meta: {} },
+  // الإعدادات
+  theme: "dark", numerals: "en",
+  notify: false, notifyBudget: true, notifyBills: true, billsLeadDays: 3,
+  // الفلترة والتقارير
+  filter: { q: "", type: "all", allMonths: false },
+  reportYear: new Date().getFullYear(),
+  sync: { tx: {}, budgets: {}, goals: {}, debts: {}, recurring: {}, meta: {} },
   unsub: [],
+  _postedRecurring: false,
+  _notifiedBudget: new Set(),
+  _notifiedBills: new Set(),
 };
 
 // =============================================================
@@ -61,6 +72,15 @@ function toast(msg, kind = "") {
   const t = el("div", { class: `toast ${kind}`, text: msg });
   $("toastRoot").append(t);
   setTimeout(() => t.remove(), kind === "err" ? 5000 : 2800);
+}
+// توست مع زر «تراجع»
+function toastUndo(msg, undoFn, ms = 6000) {
+  let done = false;
+  const btn = el("button", { class: "btn sm sec", style: "margin-inline-start:12px;padding:5px 12px", text: "تراجع",
+    onclick: async () => { if (done) return; done = true; t.remove(); try { await undoFn(); toast("تم التراجع ✓", "ok"); } catch (e) { showSaveError(e); } } });
+  const t = el("div", { class: "toast ok" }, [el("span", { text: msg }), btn]);
+  $("toastRoot").append(t);
+  setTimeout(() => { if (!done) t.remove(); }, ms);
 }
 function closeModal() { $("modalRoot").innerHTML = ""; }
 function openSheet(title, bodyNodes, { modal = false } = {}) {
@@ -151,19 +171,22 @@ async function doReset() {
 // =============================================================
 function startSubscriptions(uid) {
   stopSubscriptions();
-  const cols = ["tx", "budgets", "goals", "debts", "meta"];
+  const cols = ["tx", "budgets", "goals", "debts", "recurring", "meta"];
   for (const name of cols) {
     const u = subscribe(uid, name,
       (items, meta) => {
         state.sync[name] = meta;
         if (name === "meta") {
           const s = items.find((x) => x.id === "settings");
-          if (s && s.currency) state.currency = s.currency;
+          if (s) applySettings(s);
         } else {
           state[name] = items;
         }
         updateSyncBadge();
         render();
+        if (name === "recurring") postRecurring();
+        if (name === "tx" || name === "budgets") checkBudgetAlerts();
+        if (name === "recurring") checkBillReminders();
       },
       (err) => {
         console.error(name, err);
@@ -190,6 +213,98 @@ window.addEventListener("online", updateSyncBadge);
 window.addEventListener("offline", updateSyncBadge);
 
 // =============================================================
+//  الإعدادات (المظهر، الأرقام، الإشعارات)
+// =============================================================
+function applySettings(s) {
+  if (s.currency) state.currency = s.currency;
+  if (s.theme) { state.theme = s.theme; applyTheme(s.theme); }
+  if (s.numerals) state.numerals = s.numerals;
+  if (typeof s.notify === "boolean") state.notify = s.notify;
+  if (typeof s.notifyBudget === "boolean") state.notifyBudget = s.notifyBudget;
+  if (typeof s.notifyBills === "boolean") state.notifyBills = s.notifyBills;
+  if (typeof s.billsLeadDays === "number") state.billsLeadDays = s.billsLeadDays;
+}
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme === "light" ? "light" : "dark");
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", theme === "light" ? "#eef1f7" : "#0f1420");
+  try { localStorage.setItem(THEME_KEY, theme); } catch {}
+}
+async function saveSetting(patch) {
+  Object.assign(state, patch);
+  try { await writeMeta(state.uid, "settings", patch); render(); }
+  catch (e) { showSaveError(e); }
+}
+
+// =============================================================
+//  الإشعارات
+// =============================================================
+async function enableNotifications() {
+  if (!("Notification" in window)) { toast("متصفحك لا يدعم الإشعارات.", "err"); return false; }
+  let perm = Notification.permission;
+  if (perm === "default") perm = await Notification.requestPermission();
+  if (perm !== "granted") { toast("لم تُمنح صلاحية الإشعارات.", "err"); return false; }
+  await saveSetting({ notify: true });
+  toast("تم تفعيل الإشعارات ✓", "ok");
+  return true;
+}
+async function notifyUser(title, body) {
+  if (!state.notify) return;
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  try {
+    const reg = await (navigator.serviceWorker && navigator.serviceWorker.ready);
+    if (reg && reg.showNotification) reg.showNotification(title, { body, icon: "./icons/icon-192.png", lang: "ar", dir: "rtl" });
+    else new Notification(title, { body });
+  } catch { try { new Notification(title, { body }); } catch {} }
+}
+// تنبيه تجاوز الميزانية كإشعار (مرة واحدة لكل فئة/شهر/مستوى في الجلسة)
+function checkBudgetAlerts() {
+  if (!state.notify || !state.notifyBudget) return;
+  const ym = monthKey(todayStr());
+  for (const b of state.budgets) {
+    const limit = Number(b.limit) || 0; if (limit <= 0) continue;
+    const spent = spentByCategory(ym, b.category);
+    const pct = spent / limit;
+    const level = pct >= 1 ? "over" : pct >= 0.8 ? "warn" : null;
+    if (!level) continue;
+    const key = `${b.category}:${ym}:${level}`;
+    if (state._notifiedBudget.has(key)) continue;
+    state._notifiedBudget.add(key);
+    if (level === "over") notifyUser("تجاوزت الميزانية ⚠️", `فئة «${b.category}»: ${fmtMoney(spent)} من ${fmtMoney(limit)}`);
+    else notifyUser("اقتربت من حد الميزانية 🔔", `فئة «${b.category}»: ${Math.round(pct * 100)}%`);
+  }
+}
+// تذكير الفواتير/العمليات المتكررة قبل الاستحقاق
+function checkBillReminders() {
+  if (!state.notify || !state.notifyBills) return;
+  const up = recurringUpcoming(state.recurring, todayStr(), state.billsLeadDays);
+  for (const u of up) {
+    const key = `${u.rec.id}:${u.date}`;
+    if (state._notifiedBills.has(key)) continue;
+    state._notifiedBills.add(key);
+    const when = u.daysLeft === 0 ? "اليوم" : `خلال ${u.daysLeft} يوم`;
+    notifyUser("تذكير فاتورة 🗓️", `«${u.rec.category || "عملية متكررة"}» تستحق ${when}: ${fmtMoney(u.rec.amount)}`);
+  }
+}
+
+// =============================================================
+//  العمليات المتكررة — إضافة تلقائية
+// =============================================================
+async function postRecurring() {
+  if (state._postedRecurring || !state.uid) return;
+  const due = recurringDue(state.recurring, todayStr());
+  if (!due.length) { state._postedRecurring = true; return; }
+  state._postedRecurring = true;
+  try {
+    for (const d of due) {
+      await setItem(state.uid, "tx", `rec_${d.recId}_${d.month}`, d.tx);
+      await updateItem(state.uid, "recurring", d.recId, { lastPosted: d.month });
+    }
+    toast(`أُضيفت ${nf(due.length)} عملية متكررة مستحقّة ✓`, "ok");
+  } catch (e) { console.error("recurring post failed", e); state._postedRecurring = false; }
+}
+
+// =============================================================
 //  حسابات الملخص
 // =============================================================
 function txOfMonth(ym) { return state.tx.filter((t) => monthKey(t.date) === ym); }
@@ -199,7 +314,7 @@ function spentByCategory(ym, cat) { return spentByCategoryOf(txOfMonth(ym), cat)
 // =============================================================
 //  الرسم (render)
 // =============================================================
-const TITLES = { home: "محفظتي", tx: "العمليات", budgets: "الميزانيات", goals: "أهداف وديون", settings: "الإعدادات" };
+const TITLES = { home: "محفظتي", tx: "العمليات", budgets: "الميزانيات", goals: "أهداف وديون", reports: "تقارير", settings: "الإعدادات" };
 function render() {
   if (!state.uid) return;
   $("screenTitle").textContent = TITLES[state.tab];
@@ -208,7 +323,7 @@ function render() {
   document.querySelectorAll(".scr").forEach((s) => s.classList.add("hidden"));
   const scr = $("scr-" + state.tab);
   scr.classList.remove("hidden");
-  ({ home: renderHome, tx: renderTx, budgets: renderBudgets, goals: renderGoals, settings: renderSettings }[state.tab])(scr);
+  ({ home: renderHome, tx: renderTx, budgets: renderBudgets, goals: renderGoals, reports: renderReports, settings: renderSettings }[state.tab])(scr);
 
   // لافتة تذكير لتفعيل الدخول/القواعد (تظهر فقط إن لا بيانات والحالة فشل)
   $("setupBanner").innerHTML = "";
@@ -281,7 +396,9 @@ function txRow(t) {
   const row = el("div", { class: "item" }, [
     el("div", { class: "tag", text: icon }),
     el("div", { class: "mid" }, [
-      el("div", { class: "t" }, [title, t.auto ? el("span", { class: "pill auto", text: "تلقائي", style: "margin-inline-start:6px" }) : null]),
+      el("div", { class: "t" }, [title,
+        t.auto ? el("span", { class: "pill auto", text: "تلقائي", style: "margin-inline-start:6px" }) : null,
+        t.recurring ? el("span", { class: "pill rec", text: "متكرر", style: "margin-inline-start:6px" }) : null]),
       sub ? el("div", { class: "s", text: sub }) : null,
     ]),
     el("div", { class: `amt ${amtCls}`, text: `${sign} ${fmtMoney(t.amount).replace(state.currency + " ", "")}` }),
@@ -290,13 +407,48 @@ function txRow(t) {
   return row;
 }
 
+function filteredTx() {
+  let base = state.filter.allMonths ? state.tx.slice() : txOfMonth(state.month);
+  const { q, type } = state.filter;
+  if (type !== "all") base = base.filter((t) => (t.kind || "expense") === type);
+  if (q) {
+    const needle = q.trim().toLowerCase();
+    base = base.filter((t) => ((t.category || "") + " " + (t.note || "")).toLowerCase().includes(needle));
+  }
+  return base.slice().sort(sortTx);
+}
 function renderTx(scr) {
   scr.innerHTML = "";
-  scr.append(monthNav());
-  const list = txOfMonth(state.month).slice().sort(sortTx);
-  const card = el("div", { class: "card" }, [el("h3", { text: `العمليات (${list.length})` })]);
-  card.append(list.length ? el("div", { class: "list" }, list.map(txRow)) : el("div", { class: "empty", text: "لا عمليات في هذا الشهر. اضغط «＋ عملية»." }));
-  scr.append(card);
+  if (!state.filter.allMonths) scr.append(monthNav());
+
+  const search = el("input", { class: "search", type: "search", placeholder: "بحث في الفئة أو الملاحظة…", value: state.filter.q });
+  search.addEventListener("input", () => { state.filter.q = search.value; rebuild(); });
+
+  const types = [["all", "الكل"], ["income", "دخل"], ["expense", "مصروف"], ["saving", "ادخار"], ["debtpay", "ديون"]];
+  const chips = el("div", { class: "chips" }, types.map(([v, l]) =>
+    el("button", { class: "chip" + (state.filter.type === v ? " active" : ""), text: l,
+      onclick: () => { state.filter.type = v; rebuild(); } })));
+
+  const allm = el("input", { type: "checkbox" }); allm.checked = state.filter.allMonths;
+  allm.addEventListener("change", () => { state.filter.allMonths = allm.checked; render(); });
+  const allmRow = el("label", { class: "checkrow" }, [allm, "بحث في كل الأشهر"]);
+
+  const filterCard = el("div", { class: "card" }, [search, chips, allmRow]);
+  scr.append(filterCard);
+
+  const listCard = el("div", { class: "card" });
+  scr.append(listCard);
+
+  function rebuild() {
+    // حدّث حالة الشرائح دون إعادة بناء الحقل (للحفاظ على التركيز أثناء الكتابة)
+    chips.querySelectorAll(".chip").forEach((c, i) => c.classList.toggle("active", types[i][0] === state.filter.type));
+    const list = filteredTx();
+    listCard.innerHTML = "";
+    listCard.append(el("h3", { text: `النتائج (${nf(list.length)})` }));
+    listCard.append(list.length ? el("div", { class: "list" }, list.map(txRow))
+      : el("div", { class: "empty", text: "لا نتائج مطابقة." }));
+  }
+  rebuild();
 }
 
 function renderBudgets(scr) {
@@ -372,6 +524,135 @@ function renderGoals(scr) {
   }
 }
 
+// =============================================================
+//  التقارير والرسوم البيانية (SVG بلا مكتبات)
+// =============================================================
+const SVGNS = "http://www.w3.org/2000/svg";
+const PALETTE = ["#3b82f6", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#06b6d4", "#ec4899", "#84cc16", "#f97316", "#14b8a6"];
+function svgEl(tag, attrs = {}, children = []) {
+  const n = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) { if (v == null) continue; n.setAttribute(k, v); }
+  for (const c of [].concat(children)) { if (c == null) continue; n.append(c.nodeType ? c : document.createTextNode(String(c))); }
+  return n;
+}
+function pieChart(data) {
+  const total = data.reduce((s, d) => s + d.value, 0);
+  const cx = 110, cy = 110, r = 100;
+  const svg = svgEl("svg", { viewBox: "0 0 220 220", class: "chart", style: "max-height:240px" });
+  if (total <= 0) { svg.append(svgEl("circle", { cx, cy, r, fill: "var(--card2)" })); return { svg, total }; }
+  let a0 = -Math.PI / 2;
+  data.forEach((d, i) => {
+    const a1 = a0 + (d.value / total) * 2 * Math.PI;
+    const large = (a1 - a0) > Math.PI ? 1 : 0;
+    const x0 = cx + r * Math.cos(a0), y0 = cy + r * Math.sin(a0);
+    const x1 = cx + r * Math.cos(a1), y1 = cy + r * Math.sin(a1);
+    svg.append(svgEl("path", { d: `M ${cx} ${cy} L ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x1.toFixed(2)} ${y1.toFixed(2)} Z`, fill: PALETTE[i % PALETTE.length] }));
+    a0 = a1;
+  });
+  svg.append(svgEl("circle", { cx, cy, r: 58, fill: "var(--card)" }));
+  return { svg, total };
+}
+function lineChart(labels, series) {
+  const W = 340, H = 180, pad = 30;
+  const max = Math.max(1, ...series.flatMap((s) => s.points));
+  const n = labels.length;
+  const X = (i) => pad + (n <= 1 ? 0 : i * (W - 2 * pad) / (n - 1));
+  const Y = (v) => H - pad - (v / max) * (H - 2 * pad);
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart" });
+  svg.append(svgEl("line", { x1: pad, y1: H - pad, x2: W - pad, y2: H - pad, stroke: "var(--line)", "stroke-width": 1 }));
+  for (const s of series) {
+    const pts = s.points.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(" ");
+    svg.append(svgEl("polyline", { points: pts, fill: "none", stroke: s.color, "stroke-width": 2.5, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    s.points.forEach((v, i) => svg.append(svgEl("circle", { cx: X(i), cy: Y(v), r: 3, fill: s.color })));
+  }
+  labels.forEach((l, i) => svg.append(svgEl("text", { x: X(i), y: H - pad + 16, "text-anchor": "middle", "font-size": 11, fill: "var(--muted)" }, [l])));
+  return svg;
+}
+function renderReports(scr) {
+  scr.innerHTML = "";
+  scr.append(monthNav());
+
+  // 1) توزيع المصاريف للشهر الحالي
+  const cats = {};
+  for (const t of txOfMonth(state.month)) if (t.kind === "expense") cats[t.category || "أخرى"] = (cats[t.category || "أخرى"] || 0) + (Number(t.amount) || 0);
+  const pieData = Object.entries(cats).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
+  const { svg: pie, total } = pieChart(pieData);
+  const pieCard = el("div", { class: "card" }, [el("h3", { text: "توزيع المصاريف" })]);
+  if (total <= 0) pieCard.append(el("div", { class: "empty", text: "لا مصاريف في هذا الشهر." }));
+  else {
+    pieCard.append(pie);
+    pieCard.append(el("div", { class: "legend" }, pieData.map((d, i) => el("div", { class: "lg" }, [
+      el("span", { class: "dot", style: `background:${PALETTE[i % PALETTE.length]}` }),
+      el("span", { text: d.label }),
+      el("span", { class: "v", text: `${fmtMoney(d.value)} · ${nf(Math.round(d.value / total * 100))}%` }),
+    ]))));
+  }
+  scr.append(pieCard);
+
+  // 2) الدخل والمصاريف لآخر 6 أشهر
+  const months = []; let m = state.month;
+  for (let i = 0; i < 6; i++) { months.unshift(m); m = addMonth(m, -1); }
+  const inc = months.map((mm) => summaryOf(state.tx.filter((t) => monthKey(t.date) === mm)).income);
+  const exp = months.map((mm) => summaryOf(state.tx.filter((t) => monthKey(t.date) === mm)).expense);
+  scr.append(el("div", { class: "card" }, [
+    el("h3", { text: "الدخل والمصاريف (آخر 6 أشهر)" }),
+    lineChart(months.map((mm) => nf(mm.slice(5))), [
+      { name: "دخل", color: "#22c55e", points: inc },
+      { name: "مصاريف", color: "#ef4444", points: exp },
+    ]),
+    el("div", { class: "legend" }, [
+      el("div", { class: "lg" }, [el("span", { class: "dot", style: "background:#22c55e" }), el("span", { text: "الدخل" })]),
+      el("div", { class: "lg" }, [el("span", { class: "dot", style: "background:#ef4444" }), el("span", { text: "المصاريف" })]),
+    ]),
+  ]));
+
+  // 3) ملخّص سنوي
+  scr.append(annualCard());
+}
+function annualCard() {
+  const y = state.reportYear;
+  const card = el("div", { class: "card" }, [
+    el("h3", { text: "ملخّص سنوي" }),
+    el("div", { class: "monthnav" }, [
+      el("button", { class: "iconbtn", text: "‹", onclick: () => { state.reportYear--; render(); } }),
+      el("div", { class: "m", text: nf(y) }),
+      el("button", { class: "iconbtn", text: "›", onclick: () => { state.reportYear++; render(); } }),
+    ]),
+  ]);
+  const yearTx = state.tx.filter((t) => (t.date || "").slice(0, 4) === String(y));
+  const rows = [];
+  let maxExp = 1, totIncome = 0, totExp = 0;
+  for (let mo = 1; mo <= 12; mo++) {
+    const key = `${y}-${String(mo).padStart(2, "0")}`;
+    const s = summaryOf(yearTx.filter((t) => monthKey(t.date) === key));
+    maxExp = Math.max(maxExp, s.expense); totIncome += s.income; totExp += s.expense;
+    rows.push({ mo, s });
+  }
+  for (const { mo, s } of rows) {
+    card.append(el("div", { class: "ybar" }, [
+      el("span", { class: "nm", text: nf(mo) }),
+      el("div", { class: "track" }, [el("div", { class: "exp", style: `width:${(s.expense / maxExp) * 100}%` })]),
+      el("span", { class: "net", text: fmtMoney(s.remaining) }),
+    ]));
+  }
+  card.append(el("div", { class: "row between", style: "margin-top:10px" }, [
+    el("span", { class: "muted small", text: `دخل: ${fmtMoney(totIncome)}` }),
+    el("span", { class: "muted small", text: `مصاريف: ${fmtMoney(totExp)}` }),
+  ]));
+  // أعلى فئات الإنفاق في السنة
+  const cats = {};
+  for (const t of yearTx) if (t.kind === "expense") cats[t.category || "أخرى"] = (cats[t.category || "أخرى"] || 0) + (Number(t.amount) || 0);
+  const top = Object.entries(cats).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  if (top.length) {
+    card.append(el("h3", { text: "أعلى فئات الإنفاق", style: "margin-top:14px" }));
+    card.append(el("div", { class: "list" }, top.map(([c, v]) => el("div", { class: "item" }, [
+      el("div", { class: "mid" }, [el("div", { class: "t", text: c })]),
+      el("div", { class: "amt minus", text: fmtMoney(v) }),
+    ]))));
+  }
+  return card;
+}
+
 function renderSettings(scr) {
   scr.innerHTML = "";
   // الحساب
@@ -390,6 +671,47 @@ function renderSettings(scr) {
     el("p", { class: "muted small", text: "تغيير العملة يغيّر الرمز فقط ولا يحوّل المبالغ." }),
     el("div", { class: "field" }, [sel]),
   ]));
+  // المظهر والأرقام
+  scr.append(el("div", { class: "card" }, [
+    el("h3", { text: "المظهر" }),
+    switchRow("مظهر فاتح", state.theme === "light", (on) => { const theme = on ? "light" : "dark"; applyTheme(theme); saveSetting({ theme }); }),
+    switchRow("إظهار الأرقام بالعربية (٠١٢٣)", state.numerals === "ar", (on) => saveSetting({ numerals: on ? "ar" : "en" })),
+  ]));
+
+  // الإشعارات
+  const notifCard = el("div", { class: "card" }, [el("h3", { text: "الإشعارات" })]);
+  if (!state.notify) {
+    notifCard.append(el("p", { class: "muted small", text: "تنبيهك عند تجاوز الميزانية وقرب موعد الفواتير. تظهر عند فتح التطبيق (الإشعار في الخلفية يحتاج خطة مدفوعة)." }));
+    notifCard.append(el("button", { class: "btn", text: "🔔 تفعيل الإشعارات", onclick: enableNotifications }));
+  } else {
+    notifCard.append(switchRow("تنبيه تجاوز الميزانية", state.notifyBudget, (on) => saveSetting({ notifyBudget: on })));
+    notifCard.append(switchRow("تذكير الفواتير المتكررة", state.notifyBills, (on) => saveSetting({ notifyBills: on })));
+    notifCard.append(el("button", { class: "btn sec", style: "margin-top:8px", text: "إيقاف الإشعارات", onclick: () => saveSetting({ notify: false }) }));
+  }
+  scr.append(notifCard);
+
+  // العمليات المتكررة
+  const recCard = el("div", { class: "card" }, [
+    el("div", { class: "row between" }, [el("h3", { text: "العمليات المتكررة", style: "margin:0" }),
+      el("button", { class: "btn sm", text: "＋ إضافة", onclick: () => openRecurringForm() })]),
+    el("p", { class: "muted small", text: "تُضاف تلقائياً كل شهر عند حلول يومها (راتب، إيجار، فواتير…)." }),
+  ]);
+  if (!state.recurring.length) recCard.append(el("div", { class: "empty", text: "لا عمليات متكررة بعد." }));
+  for (const r of state.recurring) {
+    recCard.append(el("div", { class: "item" }, [
+      el("div", { class: "tag", text: r.kind === "income" ? "➕" : "➖" }),
+      el("div", { class: "mid" }, [
+        el("div", { class: "t", text: `${r.category || "عملية"}${r.active === false ? " (متوقفة)" : ""}` }),
+        el("div", { class: "s", text: `كل شهر يوم ${nf(r.day)} · ${fmtMoney(r.amount)}` }),
+      ]),
+      el("div", { class: "btns" }, [
+        el("button", { class: "btn sm sec", text: "تعديل", onclick: () => openRecurringForm(r) }),
+        el("button", { class: "btn sm danger", text: "حذف", onclick: () => removeRecurring(r) }),
+      ]),
+    ]));
+  }
+  scr.append(recCard);
+
   // النسخ الاحتياطي
   scr.append(el("div", { class: "card" }, [
     el("h3", { text: "نسخة احتياطية" }),
@@ -416,6 +738,57 @@ function fieldInput(label, { id, type = "text", value = "", placeholder = "", in
 function catSelect(kind, current) {
   const opts = CATS[kind].map((c) => { const o = el("option", { value: c, text: c }); if (c === current) o.selected = true; return o; });
   return el("select", { id: "f_cat" }, opts);
+}
+function switchRow(label, checked, onChange) {
+  const input = el("input", { type: "checkbox" }); input.checked = checked;
+  input.addEventListener("change", () => onChange(input.checked));
+  return el("div", { class: "toggle-row" }, [
+    el("span", { text: label }),
+    el("label", { class: "switch" }, [input, el("span", { class: "sl" })]),
+  ]);
+}
+
+// --- عملية متكررة ---
+function openRecurringForm(existing) {
+  let kind = existing ? (existing.kind === "income" ? "income" : "expense") : "expense";
+  const seg = el("div", { class: "seg" }, [
+    el("button", { text: "مصروف", dataset: { k: "expense" } }),
+    el("button", { text: "دخل", dataset: { k: "income" } }),
+  ]);
+  const catWrap = el("div", { class: "field" }, [el("label", { text: "الفئة" })]);
+  function refreshSeg() {
+    seg.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.k === kind));
+    catWrap.querySelectorAll("select").forEach((x) => x.remove());
+    catWrap.append(catSelect(kind, existing?.category));
+  }
+  seg.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { kind = b.dataset.k; refreshSeg(); }));
+  refreshSeg();
+
+  const amount = fieldInput("المبلغ", { id: "r_amt", inputmode: "decimal", value: existing ? existing.amount : "", placeholder: "0" });
+  const day = fieldInput("يوم الشهر (1 - 28)", { id: "r_day", type: "number", value: existing ? existing.day : "1" });
+  const note = fieldInput("ملاحظة (اختياري)", { id: "r_note", value: existing?.note || "" });
+  const activeChk = switchRow("مفعّلة", existing ? existing.active !== false : true, () => {});
+
+  const save = el("button", { class: "btn", text: "حفظ", onclick: async () => {
+    const a = parseAmount($("r_amt").value);
+    if (isNaN(a) || a <= 0) return toast("أدخل مبلغاً صحيحاً.", "err");
+    let d = parseInt(parseAmount($("r_day").value), 10) || 1;
+    d = Math.min(28, Math.max(1, d));
+    const active = activeChk.querySelector("input").checked;
+    const data = { kind, amount: a, category: $("f_cat").value, day: d, note: $("r_note").value.trim(), active };
+    try {
+      if (existing) await updateItem(state.uid, "recurring", existing.id, data);
+      else await addItem(state.uid, "recurring", { ...data, startMonth: monthKey(todayStr()) });
+      state._postedRecurring = false; // أعد الفحص بعد الإضافة/التعديل
+      closeModal(); toast("تم الحفظ ✓", "ok");
+    } catch (e) { showSaveError(e); }
+  }});
+
+  openSheet(existing ? "تعديل عملية متكررة" : "عملية متكررة جديدة", [seg, amount, catWrap, day, note, activeChk, save]);
+}
+async function removeRecurring(r) {
+  try { await deleteItem(state.uid, "recurring", r.id); toastUndo("حُذفت العملية المتكررة", () => setItem(state.uid, "recurring", r.id, stripMeta(r))); }
+  catch (e) { showSaveError(e); }
 }
 
 // --- عملية (دخل/مصروف) ---
@@ -472,13 +845,13 @@ function openTxActions(t) {
   ];
   openSheet("عملية", body, { modal: true });
 }
+function stripMeta(o) { const { id, createdAt, updatedAt, ...rest } = o; return rest; }
 async function removeTx(t) {
   closeModal();
-  if (!(await confirmDialog("حذف هذه العملية؟" + (t.auto ? " سيعاد الرصيد المرتبط." : "")))) return;
   try {
     if (t.auto && t.link) await deleteTxReversing(state.uid, t);
     else await deleteItem(state.uid, "tx", t.id);
-    toast("تم الحذف ✓", "ok");
+    toastUndo("تم حذف العملية", () => restoreTx(state.uid, t));
   } catch (e) { showSaveError(e); }
 }
 
@@ -499,7 +872,7 @@ function openBudgetForm(existing) {
   }});
   openSheet(existing ? "تعديل حد" : "حد شهري لفئة", [el("div", { class: "field" }, [el("label", { text: "الفئة" }), sel]), limit, save]);
 }
-async function removeBudget(b) { if (await confirmDialog(`حذف حد «${b.category}»؟`)) { try { await deleteItem(state.uid, "budgets", b.id); toast("تم الحذف ✓", "ok"); } catch (e) { showSaveError(e); } } }
+async function removeBudget(b) { try { await deleteItem(state.uid, "budgets", b.id); toastUndo(`حُذف حد «${b.category}»`, () => setItem(state.uid, "budgets", b.id, stripMeta(b))); } catch (e) { showSaveError(e); } }
 
 // --- أهداف ---
 function openGoalForm(existing) {
@@ -517,7 +890,7 @@ function openGoalForm(existing) {
   }});
   openSheet(existing ? "تعديل هدف" : "هدف ادخار جديد", [name, target, save]);
 }
-async function removeGoal(g) { if (await confirmDialog(`حذف هدف «${g.name}»؟ (تبقى عمليات الإيداع مسجّلة)`)) { try { await deleteItem(state.uid, "goals", g.id); toast("تم الحذف ✓", "ok"); } catch (e) { showSaveError(e); } } }
+async function removeGoal(g) { try { await deleteItem(state.uid, "goals", g.id); toastUndo(`حُذف هدف «${g.name}»`, () => setItem(state.uid, "goals", g.id, stripMeta(g))); } catch (e) { showSaveError(e); } }
 function openDepositForm(g) {
   const amount = fieldInput("مبلغ الإيداع", { id: "d_amt", inputmode: "decimal", placeholder: "0" });
   const date = fieldInput("التاريخ", { id: "d_date", type: "date", value: todayStr() });
@@ -548,7 +921,7 @@ function openDebtForm(existing) {
   }});
   openSheet(existing ? "تعديل دين" : "دين جديد", [name, total, save]);
 }
-async function removeDebt(d) { if (await confirmDialog(`حذف دين «${d.name}»؟`)) { try { await deleteItem(state.uid, "debts", d.id); toast("تم الحذف ✓", "ok"); } catch (e) { showSaveError(e); } } }
+async function removeDebt(d) { try { await deleteItem(state.uid, "debts", d.id); toastUndo(`حُذف دين «${d.name}»`, () => setItem(state.uid, "debts", d.id, stripMeta(d))); } catch (e) { showSaveError(e); } }
 function openPayForm(d) {
   const amount = fieldInput("مبلغ التسديد", { id: "p_amt", inputmode: "decimal", placeholder: "0" });
   const date = fieldInput("التاريخ", { id: "p_date", type: "date", value: todayStr() });
@@ -589,6 +962,7 @@ function exportBackup() {
     app: "ma7fazti", version: 2, exportedAt: new Date().toISOString(), cur: state.currency,
     tx: cleanForExport(state.tx), budgets: cleanForExport(state.budgets),
     goals: cleanForExport(state.goals), debts: cleanForExport(state.debts),
+    recurring: cleanForExport(state.recurring),
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const a = el("a", { href: URL.createObjectURL(blob), download: `mahfazti-backup-${todayStr()}.json` });
@@ -653,6 +1027,16 @@ async function importData(data, tag) {
   for (let i = 0; i < debts.length; i++) {
     const d = debts[i];
     await setItem(state.uid, "debts", `${tag}_debt_${d.id ?? i}`, { name: d.name || "دين", total: Number(parseAmount(d.total ?? d.amount)) || 0, paid: Number(parseAmount(d.paid)) || 0 });
+  }
+  const recurring = Array.isArray(data.recurring) ? data.recurring : [];
+  for (let i = 0; i < recurring.length; i++) {
+    const r = recurring[i];
+    let day = parseInt(parseAmount(r.day), 10) || 1; day = Math.min(28, Math.max(1, day));
+    await setItem(state.uid, "recurring", `${tag}_rec_${r.id ?? i}`, {
+      kind: r.kind === "income" ? "income" : "expense",
+      amount: Number(parseAmount(r.amount)) || 0, category: r.category || "أخرى",
+      day, note: r.note || "", active: r.active !== false, startMonth: r.startMonth || monthKey(todayStr()),
+    });
   }
 }
 
@@ -735,6 +1119,8 @@ function showApp() {
 }
 
 function boot() {
+  // طبّق المظهر فوراً قبل كل شيء (من آخر اختيار محفوظ محلياً)
+  try { applyTheme(localStorage.getItem(THEME_KEY) || "dark"); } catch {}
   setupAuthUI();
   setupNav();
   if (!isConfigured) { showAuth(); return; }
@@ -742,13 +1128,14 @@ function boot() {
   watchAuth(async (user) => {
     if (user) {
       state.uid = user.uid; state.user = user; state.month = monthKey();
+      state._postedRecurring = false; state._notifiedBudget = new Set(); state._notifiedBills = new Set();
       showApp(); render();
       startSubscriptions(user.uid);
       runMigration(user.uid);
     } else {
       stopSubscriptions();
       state.uid = null; state.user = null;
-      state.tx = []; state.budgets = []; state.goals = []; state.debts = [];
+      state.tx = []; state.budgets = []; state.goals = []; state.debts = []; state.recurring = [];
       showAuth();
     }
   });

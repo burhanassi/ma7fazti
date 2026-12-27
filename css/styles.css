@@ -102,11 +102,11 @@ a{color:var(--brand)}
 .tabbar{
   position:fixed; bottom:0; left:0; right:0; z-index:6;
   max-width:var(--maxw); margin:0 auto;
-  display:grid; grid-template-columns:repeat(5,1fr);
+  display:grid; grid-template-columns:repeat(6,1fr);
   background:rgba(26,34,51,.97); backdrop-filter:blur(8px);
   border-top:1px solid var(--line); padding-bottom:var(--safe-b);
 }
-.tabbar button{padding:9px 2px; display:flex; flex-direction:column; align-items:center; gap:2px; color:var(--muted); font-size:11px}
+.tabbar button{padding:9px 1px; display:flex; flex-direction:column; align-items:center; gap:2px; color:var(--muted); font-size:10.5px}
 .tabbar button .ic{font-size:21px}
 .tabbar button.active{color:var(--brand)}
 
@@ -143,3 +143,44 @@ a{color:var(--brand)}
 /* شارة */
 .pill{font-size:11px; padding:2px 8px; border-radius:999px; background:var(--card); color:var(--muted)}
 .pill.auto{background:rgba(59,130,246,.18); color:var(--brand)}
+.pill.rec{background:rgba(34,197,94,.16); color:var(--green)}
+
+/* شريط الفلترة */
+.chips{display:flex; gap:6px; flex-wrap:wrap; margin-top:8px}
+.chip{padding:7px 12px; border-radius:999px; background:var(--card2); color:var(--muted); font-size:13px; border:1px solid transparent}
+.chip.active{background:var(--brand); color:#fff}
+.search{width:100%; background:var(--card2); border:1px solid var(--line); color:var(--txt); border-radius:12px; padding:11px 12px}
+.checkrow{display:flex; align-items:center; gap:8px; margin-top:10px; color:var(--muted); font-size:14px}
+.checkrow input{width:18px; height:18px; accent-color:var(--brand)}
+
+/* مفتاح تبديل */
+.switch{position:relative; width:46px; height:27px; flex:none}
+.switch input{opacity:0; width:0; height:0}
+.switch .sl{position:absolute; inset:0; background:var(--card); border:1px solid var(--line); border-radius:999px; transition:.2s}
+.switch .sl::before{content:""; position:absolute; width:19px; height:19px; border-radius:50%; background:#fff; inset-inline-start:3px; top:3px; transition:.2s}
+.switch input:checked + .sl{background:var(--brand); border-color:var(--brand)}
+.switch input:checked + .sl::before{inset-inline-start:23px}
+.toggle-row{display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 0}
+
+/* رسوم بيانية */
+.chart{width:100%; height:auto; display:block}
+.legend{display:flex; flex-direction:column; gap:6px; margin-top:10px}
+.legend .lg{display:flex; align-items:center; gap:8px; font-size:13px}
+.legend .dot{width:12px; height:12px; border-radius:3px; flex:none}
+.legend .lg .v{margin-inline-start:auto; color:var(--muted); direction:ltr; unicode-bidi:plaintext}
+.ybar{display:flex; align-items:center; gap:8px; margin:5px 0; font-size:13px}
+.ybar .nm{width:34px; color:var(--muted)}
+.ybar .track{flex:1; height:16px; background:var(--card2); border-radius:6px; overflow:hidden; display:flex}
+.ybar .track .inc{background:var(--green); height:100%}
+.ybar .track .exp{background:var(--red); height:100%}
+.ybar .net{width:74px; text-align:left; direction:ltr; unicode-bidi:plaintext; color:var(--muted)}
+
+/* المظهر الفاتح */
+:root[data-theme="light"]{
+  --bg:#eef1f7; --card:#ffffff; --card2:#f1f4fa; --line:#dce2ee;
+  --txt:#141a24; --muted:#5b6678; --brand:#2563eb; --brand2:#1d4ed8;
+}
+:root[data-theme="light"] .topbar{background:rgba(238,241,247,.92)}
+:root[data-theme="light"] .tabbar{background:rgba(255,255,255,.97)}
+:root[data-theme="light"] .toast{background:#ffffff; color:#141a24}
+:root[data-theme="light"] .bar{background:#e6eaf3}

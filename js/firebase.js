@@ -181,6 +181,20 @@ export async function payDebt(uid, debtId, tx) {
   return txDocRef.id;
 }
 
+// استرجاع عملية محذوفة (للتراجع) بنفس المعرّف؛ يعيد تطبيق أثر الربط ذرّياً
+export async function restoreTx(uid, tx) {
+  const { id, createdAt, updatedAt, ...fields } = tx;
+  const batch = writeBatch(db);
+  batch.set(itemRef(uid, "tx", id), { ...fields, updatedAt: serverTimestamp() });
+  if (tx.link && tx.link.goalId) {
+    batch.update(itemRef(uid, "goals", tx.link.goalId), { saved: increment(tx.amount), updatedAt: serverTimestamp() });
+  }
+  if (tx.link && tx.link.debtId) {
+    batch.update(itemRef(uid, "debts", tx.link.debtId), { paid: increment(tx.amount), updatedAt: serverTimestamp() });
+  }
+  await batch.commit();
+}
+
 // حذف عملية؛ إن كانت مرتبطة بهدف/دين يعيد الرصيد ذرّياً
 export async function deleteTxReversing(uid, tx) {
   const batch = writeBatch(db);

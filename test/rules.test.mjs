@@ -77,6 +77,22 @@ await t("رفض هدف بهدف نصّي", () =>
 await t("رفض الوصول إلى مجموعة غير معرّفة", () =>
   assertFails(setDoc(doc(aliceDb, "users/alice/secret/x"), { a: 1 })));
 
+await t("المالك ينشئ عملية متكررة صحيحة", () =>
+  assertSucceeds(setDoc(doc(aliceDb, "users/alice/recurring/r1"),
+    { kind: "expense", amount: 500, category: "إيجار", day: 25, note: "", active: true })));
+
+await t("رفض عملية متكررة بيوم خارج النطاق", () =>
+  assertFails(setDoc(doc(aliceDb, "users/alice/recurring/r2"),
+    { kind: "expense", amount: 500, category: "إيجار", day: 31, note: "" })));
+
+await t("مستخدم آخر لا يصل للعمليات المتكررة (مرفوض)", () =>
+  assertFails(setDoc(doc(bobDb, "users/alice/recurring/r3"),
+    { kind: "expense", amount: 500, category: "إيجار", day: 5 })));
+
+await t("المالك يحفظ المظهر والأرقام في meta", () =>
+  assertSucceeds(setDoc(doc(aliceDb, "users/alice/meta/settings"),
+    { currency: "₪", theme: "light", numerals: "ar", notify: true })));
+
 await env.cleanup();
 console.log(`\nالنتيجة: ${passed} ناجح، ${failed} فاشل`);
 process.exit(failed ? 1 : 0);
