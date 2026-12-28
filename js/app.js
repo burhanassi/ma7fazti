@@ -9,7 +9,7 @@ import {
   readLegacyDoc, readMeta, writeMeta,
 } from "./firebase.js";
 import {
-  parseAmount, fmtMoneyS, fmtNum, todayStr, monthKey, addMonth, monthLabel,
+  parseAmount, fmtMoneyS, fmtNum, normalizeDigits, todayStr, monthKey, addMonth, monthLabel,
   summaryOf, spentByCategoryOf, recurringDue, recurringUpcoming,
 } from "./utils.js";
 
@@ -17,6 +17,7 @@ import {
 const $ = (id) => document.getElementById(id);
 const LEGACY_KEY = "my-finance-v1";
 const THEME_KEY = "mahfazti-theme";
+const LOCK_KEY = "mahfazti-lock";
 const fmtMoney = (n) => fmtMoneyS(state.currency, n, state.numerals);
 const nf = (n) => fmtNum(n, state.numerals);
 
@@ -66,6 +67,8 @@ const state = {
   _notifiedBudget: new Set(),
   _notifiedBills: new Set(),
   _notifiedCheques: new Set(),
+  unlocked: false,
+  _lockHiddenAt: null,
 };
 
 // =============================================================
@@ -918,6 +921,22 @@ function renderSettings(scr) {
   notifCard.append(el("button", { class: "btn ghost", style: "margin-top:8px", text: "🔔 إرسال إشعار تجريبي", onclick: testNotification }));
   scr.append(notifCard);
 
+  // قفل التطبيق
+  const lk = getLock();
+  const lockCard = el("div", { class: "card" }, [el("h3", { text: "قفل التطبيق" })]);
+  if (!lk || !lk.enabled) {
+    lockCard.append(el("p", { class: "muted small", text: "اقفل الواجهة برمز سري، مع إمكانية الفتح بالبصمة/الوجه. (قفل على هذا الجهاز)" }));
+    lockCard.append(el("button", { class: "btn", text: "🔒 تفعيل القفل", onclick: () => setPinFlow(false) }));
+  } else {
+    lockCard.append(el("button", { class: "btn sec", text: "تغيير الرمز", onclick: () => setPinFlow(true) }));
+    if (webauthnSupported()) {
+      if (lk.bioCredId) lockCard.append(el("button", { class: "btn sec", style: "margin-top:8px", text: "إلغاء الفتح بالبصمة/الوجه", onclick: disableBio }));
+      else lockCard.append(el("button", { class: "btn sec", style: "margin-top:8px", text: "🔑 تفعيل الفتح بالبصمة/الوجه", onclick: enableBiometric }));
+    }
+    lockCard.append(el("button", { class: "btn danger", style: "margin-top:8px", text: "إيقاف القفل", onclick: disableLock }));
+  }
+  scr.append(lockCard);
+
   // العمليات المتكررة
   const recCard = el("div", { class: "card" }, [
     el("div", { class: "row between" }, [el("h3", { text: "العمليات المتكررة", style: "margin:0" }),
@@ -1339,6 +1358,105 @@ function askMigrationChoice() {
 }
 
 // =============================================================
+//  قفل التطبيق (PIN + بصمة/وجه) — قفل للواجهة على هذا الجهاز
+// =============================================================
+function getLock() { try { return JSON.parse(localStorage.getItem(LOCK_KEY) || "null"); } catch { return null; } }
+function setLock(obj) { try { obj ? localStorage.setItem(LOCK_KEY, JSON.stringify(obj)) : localStorage.removeItem(LOCK_KEY); } catch {} }
+function lockEnabled() { const l = getLock(); return !!(l && l.enabled); }
+function pinDigits(s) { return normalizeDigits(s).replace(/\D/g, ""); }
+function randomHex(n = 16) { const u = new Uint8Array(n); crypto.getRandomValues(u); return [...u].map((b) => b.toString(16).padStart(2, "0")).join(""); }
+async function sha256Hex(str) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function b64urlFromBuf(buf) { return btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+function bufFromB64url(s) { s = s.replace(/-/g, "+").replace(/_/g, "/"); const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; }
+function webauthnSupported() { return !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create); }
+
+function setPinFlow(isChange) {
+  const p1 = fieldInput("رمز القفل (4 إلى 8 أرقام)", { id: "lk1", type: "password", inputmode: "numeric" });
+  const p2 = fieldInput("تأكيد الرمز", { id: "lk2", type: "password", inputmode: "numeric" });
+  const save = el("button", { class: "btn", text: "حفظ", onclick: async () => {
+    const v1 = pinDigits($("lk1").value), v2 = pinDigits($("lk2").value);
+    if (!/^\d{4,8}$/.test(v1)) return toast("أدخل من 4 إلى 8 أرقام.", "err");
+    if (v1 !== v2) return toast("الرمزان غير متطابقين.", "err");
+    const salt = randomHex(); const hash = await sha256Hex(v1 + salt);
+    const prev = getLock() || {};
+    setLock({ enabled: true, salt, hash, idleMin: prev.idleMin ?? 1, bioCredId: prev.bioCredId || null });
+    state.unlocked = true; closeModal(); toast("تم تفعيل القفل ✓", "ok"); render();
+  }});
+  openSheet(isChange ? "تغيير رمز القفل" : "تعيين رمز القفل", [
+    el("p", { class: "muted small", text: "قفل للواجهة على هذا الجهاز فقط. احفظ الرمز جيداً؛ إن نسيته تحتاج لمسح بيانات الموقع لإعادة الضبط (بياناتك تبقى في السحابة)." }),
+    p1, p2, save,
+  ]);
+}
+function disableLock() {
+  const lk = getLock(); if (!lk) return;
+  const pin = fieldInput("أدخل الرمز الحالي", { id: "lkd", type: "password", inputmode: "numeric" });
+  const save = el("button", { class: "btn danger", text: "إيقاف القفل", onclick: async () => {
+    const h = await sha256Hex(pinDigits($("lkd").value) + lk.salt);
+    if (h !== lk.hash) return toast("الرمز غير صحيح.", "err");
+    setLock(null); closeModal(); toast("تم إيقاف القفل ✓", "ok"); render();
+  }});
+  openSheet("إيقاف القفل", [pin, save]);
+}
+async function enableBiometric() {
+  const lk = getLock(); if (!lk || !lk.enabled) return toast("فعّل القفل بالرمز أولاً.", "err");
+  if (!webauthnSupported()) return toast("جهازك لا يدعم فتح البصمة عبر المتصفح.", "err");
+  try {
+    const cred = await navigator.credentials.create({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      rp: { name: "محفظتي", id: location.hostname },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: (state.user && state.user.email) || "user", displayName: "محفظتي" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required" },
+      timeout: 60000, attestation: "none",
+    }});
+    setLock({ ...lk, bioCredId: b64urlFromBuf(cred.rawId) });
+    toast("تم تفعيل الفتح بالبصمة/الوجه ✓", "ok"); render();
+  } catch (e) { console.warn(e); toast("تعذّر تفعيل البصمة: " + (e.message || e.name || ""), "err"); }
+}
+function disableBio() { const lk = getLock(); if (lk) { setLock({ ...lk, bioCredId: null }); toast("أُلغي الفتح بالبصمة", "ok"); render(); } }
+async function bioUnlock(ov) {
+  const lk = getLock(); if (!lk || !lk.bioCredId) return;
+  try {
+    await navigator.credentials.get({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      allowCredentials: [{ type: "public-key", id: bufFromB64url(lk.bioCredId) }],
+      userVerification: "required", timeout: 60000, rpId: location.hostname,
+    }});
+    state.unlocked = true; ov.remove();
+  } catch (e) { console.warn("bio", e); }
+}
+function showLockOverlay() {
+  if ($("lockView")) return;
+  const lk = getLock();
+  const pin = el("input", { id: "lockPin", type: "password", inputmode: "numeric", maxlength: "8",
+    class: "search", style: "text-align:center; letter-spacing:10px; font-size:24px" });
+  const msg = el("p", { class: "small", style: "text-align:center; color:var(--red); min-height:18px; margin:6px 0" });
+  const submit = async () => {
+    const v = pinDigits(pin.value); if (!v) return;
+    const h = await sha256Hex(v + lk.salt);
+    if (h === lk.hash) { state.unlocked = true; ov.remove(); }
+    else { msg.textContent = "الرمز غير صحيح"; pin.value = ""; }
+  };
+  pin.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+  const buttons = [el("button", { class: "btn", text: "فتح", onclick: submit })];
+  if (lk.bioCredId) buttons.unshift(el("button", { class: "btn sec", text: "🔑 فتح بالبصمة / الوجه", onclick: () => bioUnlock(ov) }));
+  const card = el("div", { class: "card", style: "width:100%; max-width:360px" }, [
+    el("div", { style: "font-size:52px; text-align:center" }, ["🔒"]),
+    el("h2", { style: "text-align:center; margin:6px 0" }, ["محفظتي مقفلة"]),
+    el("p", { class: "muted small", style: "text-align:center", text: "أدخل رمز القفل" }),
+    el("div", { class: "field" }, [pin]), msg, ...buttons,
+  ]);
+  const ov = el("div", { id: "lockView", class: "lock-ov" }, [card]);
+  document.body.append(ov);
+  if (lk.bioCredId) setTimeout(() => bioUnlock(ov), 350);
+  setTimeout(() => pin.focus(), 120);
+}
+function maybeLock() { if (lockEnabled() && !state.unlocked) showLockOverlay(); }
+
+// =============================================================
 //  التنقّل + الإقلاع
 // =============================================================
 function setupNav() {
@@ -1354,6 +1472,7 @@ function showAuth() {
 function showApp() {
   $("authView").classList.add("hidden");
   $("appView").classList.remove("hidden");
+  maybeLock();
 }
 
 function boot() {
@@ -1361,6 +1480,15 @@ function boot() {
   try { applyTheme(localStorage.getItem(THEME_KEY) || "light"); } catch {}
   setupAuthUI();
   setupNav();
+  // إعادة القفل عند العودة للتطبيق بعد غياب
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") { state._lockHiddenAt = Date.now(); return; }
+    const lk = getLock();
+    if (lk && lk.enabled && state._lockHiddenAt) {
+      const idleMs = (lk.idleMin ?? 1) * 60000;
+      if (Date.now() - state._lockHiddenAt >= idleMs) { state.unlocked = false; if (state.uid) maybeLock(); }
+    }
+  });
   if (!isConfigured) { showAuth(); return; }
 
   watchAuth(async (user) => {

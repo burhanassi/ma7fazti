@@ -252,6 +252,10 @@ a{color:var(--accent)}
 .switch input:checked + .sl::before{inset-inline-start:22px}
 .toggle-row{display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 0}
 
+/* شاشة القفل */
+.lock-ov{position:fixed; inset:0; z-index:100; display:flex; align-items:center; justify-content:center; padding:22px;
+  background:var(--glass-strong); -webkit-backdrop-filter:blur(34px) saturate(160%); backdrop-filter:blur(34px) saturate(160%)}
+
 /* تبويب المزيد */
 .more-row{display:flex; align-items:center; gap:13px; width:100%; padding:14px 10px; color:var(--txt); text-align:start}
 .more-row:active{background:var(--card2); border-radius:14px}
