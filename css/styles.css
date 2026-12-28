@@ -255,6 +255,21 @@ a{color:var(--accent)}
 /* شاشة القفل */
 .lock-ov{position:fixed; inset:0; z-index:100; display:flex; align-items:center; justify-content:center; padding:22px;
   background:var(--glass-strong); -webkit-backdrop-filter:blur(34px) saturate(160%); backdrop-filter:blur(34px) saturate(160%)}
+.lock-box{width:100%; max-width:330px; border-radius:30px; padding:26px 22px; text-align:center}
+.lock-logo{font-size:44px}
+.lock-title{margin:4px 0 2px; font-size:24px; font-weight:800}
+.lock-msg{color:var(--red); min-height:18px; margin:8px 0 0; text-align:center}
+.pin-dots{display:flex; gap:13px; justify-content:center; margin:16px 0 2px; min-height:16px}
+.pin-dots .d{width:14px; height:14px; border-radius:50%; border:1.6px solid var(--muted); opacity:.55; transition:.15s}
+.pin-dots .d.on{background:var(--accent); border-color:var(--accent); opacity:1}
+.keypad{display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin:18px auto 12px; max-width:258px}
+.key{height:66px; border-radius:50%; background:var(--card2); border:1px solid var(--line); font-size:24px; font-weight:600;
+  -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); display:grid; place-items:center; color:var(--txt)}
+.key:active{transform:scale(.9); background:var(--glass-strong)}
+.key.fn{font-size:22px; background:transparent; border-color:transparent; color:var(--muted)}
+.key.ghostkey{visibility:hidden}
+.lock-box.shake{animation:shake .4s}
+@keyframes shake{10%,90%{transform:translateX(-2px)}20%,80%{transform:translateX(4px)}30%,50%,70%{transform:translateX(-8px)}40%,60%{transform:translateX(8px)}}
 
 /* تبويب المزيد */
 .more-row{display:flex; align-items:center; gap:13px; width:100%; padding:14px 10px; color:var(--txt); text-align:start}

@@ -1417,7 +1417,7 @@ async function enableBiometric() {
   } catch (e) { console.warn(e); toast("تعذّر تفعيل البصمة: " + (e.message || e.name || ""), "err"); }
 }
 function disableBio() { const lk = getLock(); if (lk) { setLock({ ...lk, bioCredId: null }); toast("أُلغي الفتح بالبصمة", "ok"); render(); } }
-async function bioUnlock(ov) {
+async function bioUnlock(ov, cleanup) {
   const lk = getLock(); if (!lk || !lk.bioCredId) return;
   try {
     await navigator.credentials.get({ publicKey: {
@@ -1425,34 +1425,56 @@ async function bioUnlock(ov) {
       allowCredentials: [{ type: "public-key", id: bufFromB64url(lk.bioCredId) }],
       userVerification: "required", timeout: 60000, rpId: location.hostname,
     }});
-    state.unlocked = true; ov.remove();
+    if (cleanup) cleanup(); state.unlocked = true; ov.remove();
   } catch (e) { console.warn("bio", e); }
 }
 function showLockOverlay() {
   if ($("lockView")) return;
   const lk = getLock();
-  const pin = el("input", { id: "lockPin", type: "password", inputmode: "numeric", maxlength: "8",
-    class: "search", style: "text-align:center; letter-spacing:10px; font-size:24px" });
-  const msg = el("p", { class: "small", style: "text-align:center; color:var(--red); min-height:18px; margin:6px 0" });
-  const submit = async () => {
-    const v = pinDigits(pin.value); if (!v) return;
-    const h = await sha256Hex(v + lk.salt);
-    if (h === lk.hash) { state.unlocked = true; ov.remove(); }
-    else { msg.textContent = "الرمز غير صحيح"; pin.value = ""; }
+  let buf = "";
+  const dots = el("div", { class: "pin-dots" });
+  const msg = el("p", { class: "lock-msg small" });
+  const box = el("div", { class: "lock-box glass" });
+  const renderDots = () => {
+    dots.innerHTML = "";
+    const n = Math.max(4, buf.length);
+    for (let i = 0; i < n; i++) dots.append(el("span", { class: "d" + (i < buf.length ? " on" : "") }));
   };
-  pin.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
-  const buttons = [el("button", { class: "btn", text: "فتح", onclick: submit })];
-  if (lk.bioCredId) buttons.unshift(el("button", { class: "btn sec", text: "🔑 فتح بالبصمة / الوجه", onclick: () => bioUnlock(ov) }));
-  const card = el("div", { class: "card", style: "width:100%; max-width:360px" }, [
-    el("div", { style: "font-size:52px; text-align:center" }, ["🔒"]),
-    el("h2", { style: "text-align:center; margin:6px 0" }, ["محفظتي مقفلة"]),
-    el("p", { class: "muted small", style: "text-align:center", text: "أدخل رمز القفل" }),
-    el("div", { class: "field" }, [pin]), msg, ...buttons,
-  ]);
-  const ov = el("div", { id: "lockView", class: "lock-ov" }, [card]);
+  const press = (d) => { if (buf.length < 8) { buf += d; msg.textContent = ""; renderDots(); } };
+  const back = () => { buf = buf.slice(0, -1); renderDots(); };
+  const submit = async () => {
+    if (buf.length < 4) { msg.textContent = "أدخل الرمز"; return; }
+    const h = await sha256Hex(buf + lk.salt);
+    if (h === lk.hash) { cleanup(); state.unlocked = true; ov.remove(); }
+    else { msg.textContent = "الرمز غير صحيح"; box.classList.remove("shake"); void box.offsetWidth; box.classList.add("shake"); buf = ""; renderDots(); }
+  };
+  const onKey = (e) => {
+    if (e.key >= "0" && e.key <= "9") press(e.key);
+    else if (e.key === "Backspace") back();
+    else if (e.key === "Enter") submit();
+  };
+  document.addEventListener("keydown", onKey);
+  const cleanup = () => document.removeEventListener("keydown", onKey);
+
+  const keypad = el("div", { class: "keypad" });
+  for (let i = 1; i <= 9; i++) keypad.append(el("button", { class: "key", text: nf(i), onclick: () => press(String(i)) }));
+  keypad.append(lk.bioCredId
+    ? el("button", { class: "key fn", text: "🔑", onclick: () => bioUnlock(ov, cleanup) })
+    : el("span", { class: "key ghostkey" }));
+  keypad.append(el("button", { class: "key", text: nf(0), onclick: () => press("0") }));
+  keypad.append(el("button", { class: "key fn", text: "⌫", onclick: back }));
+
+  box.append(
+    el("div", { class: "lock-logo", text: "👛" }),
+    el("h2", { class: "lock-title", text: "محفظتي" }),
+    el("p", { class: "muted small", style: "text-align:center; margin:0", text: "أدخل رمز القفل" }),
+    dots, msg, keypad,
+    el("button", { class: "btn", text: "فتح", onclick: submit }),
+  );
+  renderDots();
+  const ov = el("div", { id: "lockView", class: "lock-ov" }, [box]);
   document.body.append(ov);
-  if (lk.bioCredId) setTimeout(() => bioUnlock(ov), 350);
-  setTimeout(() => pin.focus(), 120);
+  if (lk.bioCredId) setTimeout(() => bioUnlock(ov, cleanup), 400);
 }
 function maybeLock() { if (lockEnabled() && !state.unlocked) showLockOverlay(); }
 
