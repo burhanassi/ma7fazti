@@ -329,16 +329,20 @@ function spentByCategory(ym, cat) { return spentByCategoryOf(txOfMonth(ym), cat)
 // =============================================================
 //  الرسم (render)
 // =============================================================
-const TITLES = { home: "محفظتي", tx: "العمليات", budgets: "الميزانيات", goals: "أهداف وديون", cheques: "الشيكات", reports: "تقارير", settings: "الإعدادات" };
+const TITLES = { home: "محفظتي", tx: "العمليات", budgets: "الميزانيات", goals: "أهداف وديون", cheques: "الشيكات", reports: "تقارير", settings: "الإعدادات", more: "المزيد" };
+const RENDERERS = { home: renderHome, tx: renderTx, budgets: renderBudgets, goals: renderGoals, cheques: renderCheques, reports: renderReports, settings: renderSettings, more: renderMore };
+const MORE_TABS = ["budgets", "reports", "settings", "more"]; // تندرج تحت تبويب «المزيد»
 function render() {
   if (!state.uid) return;
+  if (!RENDERERS[state.tab]) state.tab = "home"; // أمان ضد أي حالة غير معروفة
   $("screenTitle").textContent = TITLES[state.tab];
   $("fab").classList.toggle("hidden", !(state.tab === "home" || state.tab === "tx"));
-  document.querySelectorAll(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));
+  const activeTab = MORE_TABS.includes(state.tab) ? "more" : state.tab;
+  document.querySelectorAll(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === activeTab));
   document.querySelectorAll(".scr").forEach((s) => s.classList.add("hidden"));
   const scr = $("scr-" + state.tab);
   scr.classList.remove("hidden");
-  ({ home: renderHome, tx: renderTx, budgets: renderBudgets, goals: renderGoals, cheques: renderCheques, reports: renderReports, settings: renderSettings }[state.tab])(scr);
+  RENDERERS[state.tab](scr);
 
   // لافتة تذكير لتفعيل الدخول/القواعد (تظهر فقط إن لا بيانات والحالة فشل)
   $("setupBanner").innerHTML = "";
@@ -475,6 +479,7 @@ function renderTx(scr) {
 
 function renderBudgets(scr) {
   scr.innerHTML = "";
+  scr.append(moreBack());
   scr.append(monthNav());
   scr.append(el("button", { class: "btn", text: "＋ حد شهري لفئة", onclick: openBudgetForm }));
   if (!state.budgets.length) { scr.append(el("div", { class: "card empty", text: "لا حدود بعد. أضف حداً شهرياً لفئة لتتابع إنفاقك." })); return; }
@@ -736,6 +741,7 @@ function lineChart(labels, series) {
 }
 function renderReports(scr) {
   scr.innerHTML = "";
+  scr.append(moreBack());
   scr.append(monthNav());
 
   // 1) توزيع المصاريف للشهر الحالي
@@ -819,8 +825,43 @@ function annualCard() {
   return card;
 }
 
+// =============================================================
+//  تبويب «المزيد»
+// =============================================================
+function moreBack() {
+  return el("button", { class: "btn ghost sm", style: "margin:2px 0 8px", text: "‹ المزيد", onclick: () => { state.tab = "more"; render(); } });
+}
+function moreIcon(paths, extra) {
+  const svg = svgEl("svg", { viewBox: "0 0 24 24", width: 24, height: 24, fill: "none", stroke: "currentColor", "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round" });
+  paths.forEach((p) => svg.append(svgEl("path", { d: p })));
+  if (extra) extra(svg);
+  return svg;
+}
+function renderMore(scr) {
+  scr.innerHTML = "";
+  const items = [
+    { tab: "budgets", label: "الميزانيات", desc: "حدود شهرية لكل فئة",
+      icon: () => moreIcon(["M4 18a8 8 0 1 1 16 0", "M12 18l4.5-4.5"], (s) => s.append(svgEl("circle", { cx: 12, cy: 18, r: 1.3, fill: "currentColor", stroke: "none" }))) },
+    { tab: "reports", label: "التقارير", desc: "رسوم بيانية وملخّص سنوي",
+      icon: () => moreIcon(["M4 20h16", "M6.5 20v-6", "M12 20V7", "M17.5 20v-9"]) },
+    { tab: "settings", label: "الإعدادات", desc: "المظهر، العملة، الإشعارات، المتكررة، النسخ الاحتياطي",
+      icon: () => moreIcon(["M4 7h9", "M17 7h3", "M4 17h3", "M11 17h9"], (s) => { s.append(svgEl("circle", { cx: 15, cy: 7, r: 2.1 })); s.append(svgEl("circle", { cx: 9, cy: 17, r: 2.1 })); }) },
+  ];
+  const card = el("div", { class: "card", style: "padding:6px 8px" });
+  items.forEach((it, i) => {
+    card.append(el("button", { class: "more-row", onclick: () => { state.tab = it.tab; render(); } }, [
+      el("span", { class: "more-ic" }, [it.icon()]),
+      el("span", { class: "more-txt" }, [el("div", { class: "t", text: it.label }), el("div", { class: "s muted", text: it.desc })]),
+      el("span", { class: "more-chev", text: "‹" }),
+    ]));
+    if (i < items.length - 1) card.append(el("div", { class: "more-sep" }));
+  });
+  scr.append(card);
+}
+
 function renderSettings(scr) {
   scr.innerHTML = "";
+  scr.append(moreBack());
   // الحساب
   scr.append(el("div", { class: "card" }, [
     el("h3", { text: "الحساب" }),
@@ -1317,10 +1358,15 @@ function boot() {
   });
 }
 
-// تسجيل عامل الخدمة (PWA)
+// تسجيل عامل الخدمة (PWA) + تحديث تلقائي عند توفّر نسخة جديدة
 if ("serviceWorker" in navigator) {
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (refreshing) return; refreshing = true; location.reload();
+  });
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch((e) => console.warn("SW failed", e));
+    navigator.serviceWorker.register("./sw.js").then((reg) => { try { reg.update(); } catch {} })
+      .catch((e) => console.warn("SW failed", e));
   });
 }
 
