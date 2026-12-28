@@ -1,5 +1,5 @@
 // عامل الخدمة — يتيح فتح التطبيق دون إنترنت
-const CACHE = "mahfazti-v2";
+const CACHE = "mahfazti-v3";
 
 // ملفات واجهة التطبيق (مسارات نسبية لتعمل من مسار فرعي على GitHub Pages)
 const SHELL = [
@@ -49,17 +49,14 @@ self.addEventListener("fetch", (e) => {
     return;
   }
 
-  // نفس الأصل (ملفات الموقع): cache-first مع تحديث بالخلفية
+  // نفس الأصل (ملفات الموقع): network-first — أحدث نسخة عند الاتصال، والمخزَّنة دون إنترنت
   if (url.origin === self.location.origin) {
     e.respondWith(
-      caches.match(req).then((hit) => {
-        const net = fetch(req).then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy));
-          return res;
-        }).catch(() => hit);
-        return hit || net;
-      })
+      fetch(req).then((res) => {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(req, copy));
+        return res;
+      }).catch(() => caches.match(req))
     );
   }
 });
