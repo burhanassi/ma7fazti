@@ -208,6 +208,49 @@ export async function deleteTxReversing(uid, tx) {
   await batch.commit();
 }
 
+// ---------- الشيكات ----------
+// تحصيل/دفع شيك: ينشئ عملية (دخل للوارد، مصروف للصادر) ويحدّث حالة الشيك معاً
+export async function clearCheque(uid, cheque, txData) {
+  const batch = writeBatch(db);
+  const txRef = doc(colRef(uid, "tx"));
+  batch.set(txRef, {
+    ...txData,
+    kind: cheque.dir === "in" ? "income" : "expense",
+    category: "شيك",
+    link: { chequeId: cheque.id },
+    cheque: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(itemRef(uid, "cheques", cheque.id), { status: "cleared", txId: txRef.id, updatedAt: serverTimestamp() });
+  await batch.commit();
+}
+// التراجع عن التحصيل: يحذف العملية المرتبطة ويعيد الشيك إلى معلّق
+export async function unclearCheque(uid, cheque) {
+  const batch = writeBatch(db);
+  if (cheque.txId) batch.delete(itemRef(uid, "tx", cheque.txId));
+  batch.update(itemRef(uid, "cheques", cheque.id), { status: "pending", txId: null, updatedAt: serverTimestamp() });
+  await batch.commit();
+}
+// حذف شيك مع عمليته المرتبطة (إن وُجدت) معاً
+export async function deleteChequeDeep(uid, cheque) {
+  const batch = writeBatch(db);
+  batch.delete(itemRef(uid, "cheques", cheque.id));
+  if (cheque.txId) batch.delete(itemRef(uid, "tx", cheque.txId));
+  await batch.commit();
+}
+// استرجاع شيك محذوف (وعمليته إن كانت) — للتراجع
+export async function restoreCheque(uid, cheque, linkedTx) {
+  const batch = writeBatch(db);
+  const { id, createdAt, updatedAt, ...cf } = cheque;
+  batch.set(itemRef(uid, "cheques", id), { ...cf, updatedAt: serverTimestamp() });
+  if (linkedTx) {
+    const { id: tid, createdAt: c1, updatedAt: u1, ...tf } = linkedTx;
+    batch.set(itemRef(uid, "tx", tid), { ...tf, updatedAt: serverTimestamp() });
+  }
+  await batch.commit();
+}
+
 // ---------- للنقل من الهيكل القديم في Firestore ----------
 export async function readLegacyDoc(uid) {
   // النسخة القديمة كانت تخزّن كل شيء في users/{uid} داخل حقل json كنص

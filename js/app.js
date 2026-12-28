@@ -5,6 +5,7 @@ import {
   isConfigured, watchAuth, login, register, resetPassword, logout, arabicAuthError,
   addItem, updateItem, deleteItem, setItem, subscribe,
   depositToGoal, payDebt, deleteTxReversing, restoreTx,
+  clearCheque, unclearCheque, deleteChequeDeep, restoreCheque,
   readLegacyDoc, readMeta, writeMeta,
 } from "./firebase.js";
 import {
@@ -50,7 +51,7 @@ const CUR_LIST = [["₪", "شيكل ₪"], ["JOD", "دينار JOD"], ["$", "د�
 // ---------- الحالة ----------
 const state = {
   uid: null, user: null, currency: "₪", month: monthKey(),
-  tx: [], budgets: [], goals: [], debts: [], recurring: [],
+  tx: [], budgets: [], goals: [], debts: [], recurring: [], cheques: [],
   tab: "home",
   // الإعدادات
   theme: "light", numerals: "en",
@@ -58,11 +59,13 @@ const state = {
   // الفلترة والتقارير
   filter: { q: "", type: "all", allMonths: false },
   reportYear: new Date().getFullYear(),
-  sync: { tx: {}, budgets: {}, goals: {}, debts: {}, recurring: {}, meta: {} },
+  sync: { tx: {}, budgets: {}, goals: {}, debts: {}, recurring: {}, cheques: {}, meta: {} },
+  chequeFilter: "all",
   unsub: [],
   _postedRecurring: false,
   _notifiedBudget: new Set(),
   _notifiedBills: new Set(),
+  _notifiedCheques: new Set(),
 };
 
 // =============================================================
@@ -171,7 +174,7 @@ async function doReset() {
 // =============================================================
 function startSubscriptions(uid) {
   stopSubscriptions();
-  const cols = ["tx", "budgets", "goals", "debts", "recurring", "meta"];
+  const cols = ["tx", "budgets", "goals", "debts", "recurring", "cheques", "meta"];
   for (const name of cols) {
     const u = subscribe(uid, name,
       (items, meta) => {
@@ -187,6 +190,7 @@ function startSubscriptions(uid) {
         if (name === "recurring") postRecurring();
         if (name === "tx" || name === "budgets") checkBudgetAlerts();
         if (name === "recurring") checkBillReminders();
+        if (name === "cheques") checkChequeReminders();
       },
       (err) => {
         console.error(name, err);
@@ -325,7 +329,7 @@ function spentByCategory(ym, cat) { return spentByCategoryOf(txOfMonth(ym), cat)
 // =============================================================
 //  الرسم (render)
 // =============================================================
-const TITLES = { home: "محفظتي", tx: "العمليات", budgets: "الميزانيات", goals: "أهداف وديون", reports: "تقارير", settings: "الإعدادات" };
+const TITLES = { home: "محفظتي", tx: "العمليات", budgets: "الميزانيات", goals: "أهداف وديون", cheques: "الشيكات", reports: "تقارير", settings: "الإعدادات" };
 function render() {
   if (!state.uid) return;
   $("screenTitle").textContent = TITLES[state.tab];
@@ -334,7 +338,7 @@ function render() {
   document.querySelectorAll(".scr").forEach((s) => s.classList.add("hidden"));
   const scr = $("scr-" + state.tab);
   scr.classList.remove("hidden");
-  ({ home: renderHome, tx: renderTx, budgets: renderBudgets, goals: renderGoals, reports: renderReports, settings: renderSettings }[state.tab])(scr);
+  ({ home: renderHome, tx: renderTx, budgets: renderBudgets, goals: renderGoals, cheques: renderCheques, reports: renderReports, settings: renderSettings }[state.tab])(scr);
 
   // لافتة تذكير لتفعيل الدخول/القواعد (تظهر فقط إن لا بيانات والحالة فشل)
   $("setupBanner").innerHTML = "";
@@ -373,6 +377,13 @@ function renderHome(scr) {
     const pct = spent / limit;
     if (pct >= 1) alerts.push(el("div", { class: "alert over", text: `⚠️ تجاوزت ميزانية «${b.category}»: ${fmtMoney(spent)} من ${fmtMoney(limit)}` }));
     else if (pct >= 0.8) alerts.push(el("div", { class: "alert warn", text: `🔔 اقتربت من حد «${b.category}»: ${Math.round(pct * 100)}%` }));
+  }
+  // تنبيهات الشيكات القريبة
+  for (const c of state.cheques) {
+    if (c.status !== "pending") continue;
+    const dleft = daysUntil(c.due);
+    if (dleft < 0) alerts.push(el("div", { class: "alert over", text: `🧾 شيك ${c.dir === "in" ? "لك" : "عليك"} متأخّر «${c.party}»: ${fmtMoney(c.amount)}` }));
+    else if (dleft <= 7) alerts.push(el("div", { class: "alert warn", text: `🧾 شيك ${c.dir === "in" ? "لك" : "عليك"} «${c.party}» ${dleft === 0 ? "يستحق اليوم" : "خلال " + nf(dleft) + " يوم"}: ${fmtMoney(c.amount)}` }));
   }
   if (alerts.length) scr.append(el("div", { class: "card" }, [el("h3", { text: "تنبيهات" }), ...alerts]));
 
@@ -517,6 +528,23 @@ function renderGoals(scr) {
   scr.append(el("div", { class: "row between" }, [el("h2", { text: "الديون", style: "margin:14px 0 6px" }),
     el("button", { class: "btn sm", text: "＋ دين", onclick: () => openDebtForm() })]));
   if (!state.debts.length) scr.append(el("div", { class: "card empty", text: "لا ديون بعد." }));
+  else {
+    const totDebt = state.debts.reduce((s, d) => s + (Number(d.total) || 0), 0);
+    const totPaid = state.debts.reduce((s, d) => s + (Number(d.paid) || 0), 0);
+    const totRemain = Math.max(0, totDebt - totPaid);
+    const totPct = totDebt > 0 ? totPaid / totDebt : 0;
+    scr.append(el("div", { class: "card" }, [
+      el("div", { class: "summary" }, [
+        el("div", { class: "stat expense" }, [el("div", { class: "lbl", text: "إجمالي الديون" }), el("div", { class: "val", text: fmtMoney(totDebt) })]),
+        el("div", { class: "stat remain" }, [el("div", { class: "lbl", text: "المتبقّي عليك" }), el("div", { class: "val", text: fmtMoney(totRemain) })]),
+      ]),
+      el("div", { class: "row between", style: "margin-top:10px" }, [
+        el("span", { class: "muted small", text: `المسدَّد: ${fmtMoney(totPaid)}` }),
+        el("span", { class: "muted small", text: `${nf(Math.round(totPct * 100))}%` }),
+      ]),
+      el("div", { class: "bar" }, [el("span", { style: `width:${Math.min(100, totPct * 100)}%` })]),
+    ]));
+  }
   for (const d of state.debts) {
     const paid = Number(d.paid) || 0, total = Number(d.total) || 0;
     const pct = total > 0 ? paid / total : 0;
@@ -532,6 +560,133 @@ function renderGoals(scr) {
         el("button", { class: "btn sm danger", text: "حذف", onclick: () => removeDebt(d) }),
       ]),
     ]));
+  }
+}
+
+// =============================================================
+//  الشيكات
+// =============================================================
+function daysUntil(dateStr) {
+  const d = new Date((dateStr || todayStr()) + "T00:00:00");
+  const t = new Date(todayStr() + "T00:00:00");
+  return Math.round((d - t) / 86400000);
+}
+function chequeStatusLabel(c) {
+  if (c.status === "bounced") return "مرتجع";
+  if (c.status === "cleared") return c.dir === "in" ? "محصّل" : "مدفوع";
+  return "معلّق";
+}
+function renderCheques(scr) {
+  scr.innerHTML = "";
+  const pend = state.cheques.filter((c) => c.status === "pending");
+  const totIn = pend.filter((c) => c.dir === "in").reduce((s, c) => s + (Number(c.amount) || 0), 0);
+  const totOut = pend.filter((c) => c.dir === "out").reduce((s, c) => s + (Number(c.amount) || 0), 0);
+  scr.append(el("div", { class: "card" }, [el("div", { class: "summary" }, [
+    el("div", { class: "stat income" }, [el("div", { class: "lbl", text: "لك (معلّقة)" }), el("div", { class: "val", text: fmtMoney(totIn) })]),
+    el("div", { class: "stat expense" }, [el("div", { class: "lbl", text: "عليك (معلّقة)" }), el("div", { class: "val", text: fmtMoney(totOut) })]),
+  ])]));
+  scr.append(el("button", { class: "btn", text: "＋ شيك جديد", onclick: () => openChequeForm() }));
+
+  const filters = [["all", "الكل"], ["in", "واردة (لك)"], ["out", "صادرة (عليك)"]];
+  scr.append(el("div", { class: "chips" }, filters.map(([v, l]) =>
+    el("button", { class: "chip" + (state.chequeFilter === v ? " active" : ""), text: l, onclick: () => { state.chequeFilter = v; render(); } }))));
+
+  let list = state.cheques.slice();
+  if (state.chequeFilter !== "all") list = list.filter((c) => c.dir === state.chequeFilter);
+  const order = { pending: 0, bounced: 1, cleared: 2 };
+  list.sort((a, b) => { const o = (order[a.status] ?? 3) - (order[b.status] ?? 3); return o || ((a.due || "") < (b.due || "") ? -1 : 1); });
+  if (!list.length) { scr.append(el("div", { class: "card empty", text: "لا شيكات بعد. اضغط «＋ شيك جديد»." })); return; }
+  scr.append(el("div", { style: "margin-top:4px" }, list.map(chequeCard)));
+}
+function chequeCard(c) {
+  const isIn = c.dir === "in";
+  const dleft = c.status === "pending" ? daysUntil(c.due) : null;
+  const dueNote = dleft == null ? "" : dleft < 0 ? `متأخّر ${nf(-dleft)} يوم` : dleft === 0 ? "يستحق اليوم" : `خلال ${nf(dleft)} يوم`;
+  const sub = [`استحقاق: ${c.due}`, c.number ? `#${c.number}` : null, c.bank || null].filter(Boolean).join(" · ");
+  const actions = [];
+  if (c.status === "pending") {
+    actions.push(el("button", { class: "btn sm", text: isIn ? "✓ تحصيل" : "✓ دفع", onclick: () => cashCheque(c) }));
+    actions.push(el("button", { class: "btn sm sec", text: "مرتجع", onclick: () => bounceCheque(c) }));
+    actions.push(el("button", { class: "btn sm sec", text: "تعديل", onclick: () => openChequeForm(c) }));
+    actions.push(el("button", { class: "btn sm danger", text: "حذف", onclick: () => removeCheque(c) }));
+  } else if (c.status === "cleared") {
+    actions.push(el("button", { class: "btn sm sec", text: "↩ تراجع", onclick: () => revertCheque(c) }));
+    actions.push(el("button", { class: "btn sm danger", text: "حذف", onclick: () => removeCheque(c) }));
+  } else {
+    actions.push(el("button", { class: "btn sm sec", text: "↺ إلى معلّق", onclick: () => unbounceCheque(c) }));
+    actions.push(el("button", { class: "btn sm danger", text: "حذف", onclick: () => removeCheque(c) }));
+  }
+  return el("div", { class: "card", style: "margin:10px 0" }, [
+    el("div", { class: "row between" }, [
+      el("div", { class: "row", style: "gap:7px; min-width:0" }, [
+        el("span", { class: `pill ${isIn ? "in" : "out"}`, text: isIn ? "لك" : "عليك" }),
+        el("h3", { text: c.party || "بدون اسم", style: "margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap" }),
+      ]),
+      el("span", { class: `pill st-${c.status}`, text: chequeStatusLabel(c) }),
+    ]),
+    el("div", { class: "row between", style: "margin-top:8px" }, [
+      el("div", { class: `amt ${isIn ? "plus" : "minus"}`, style: "font-size:19px", text: fmtMoney(c.amount) }),
+      dueNote ? el("span", { class: "muted small", text: dueNote }) : null,
+    ]),
+    el("div", { class: "muted small", style: "margin-top:4px", text: sub }),
+    c.note ? el("div", { class: "small", style: "margin-top:4px", text: c.note }) : null,
+    el("div", { class: "btns", style: "margin-top:10px; flex-wrap:wrap" }, actions),
+  ]);
+}
+function openChequeForm(existing) {
+  let dir = existing ? existing.dir : "in";
+  const seg = el("div", { class: "seg" }, [
+    el("button", { text: "وارد (لك)", dataset: { k: "in" } }),
+    el("button", { text: "صادر (عليك)", dataset: { k: "out" } }),
+  ]);
+  const refresh = () => seg.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.k === dir));
+  seg.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { dir = b.dataset.k; refresh(); }));
+  refresh();
+  const amount = fieldInput("المبلغ", { id: "c_amt", inputmode: "decimal", value: existing ? existing.amount : "", placeholder: "0" });
+  const party = fieldInput("الجهة / الاسم", { id: "c_party", value: existing?.party || "", placeholder: "اسم الساحب أو المستفيد" });
+  const due = fieldInput("تاريخ الاستحقاق", { id: "c_due", type: "date", value: existing ? existing.due : todayStr() });
+  const num = fieldInput("رقم الشيك (اختياري)", { id: "c_num", inputmode: "numeric", value: existing?.number || "" });
+  const bank = fieldInput("البنك (اختياري)", { id: "c_bank", value: existing?.bank || "" });
+  const note = fieldInput("ملاحظة (اختياري)", { id: "c_note", value: existing?.note || "" });
+  const save = el("button", { class: "btn", text: "حفظ", onclick: async () => {
+    const a = parseAmount($("c_amt").value);
+    if (isNaN(a) || a <= 0) return toast("أدخل مبلغاً صحيحاً.", "err");
+    const partyVal = $("c_party").value.trim();
+    if (!partyVal) return toast("أدخل اسم الجهة.", "err");
+    const data = { dir, amount: a, party: partyVal, due: $("c_due").value || todayStr(), number: $("c_num").value.trim(), bank: $("c_bank").value.trim(), note: $("c_note").value.trim() };
+    try {
+      if (existing) await updateItem(state.uid, "cheques", existing.id, data);
+      else await addItem(state.uid, "cheques", { ...data, status: "pending" });
+      closeModal(); toast("تم الحفظ ✓", "ok");
+    } catch (e) { showSaveError(e); }
+  }});
+  openSheet(existing ? "تعديل شيك" : "شيك جديد", [seg, amount, party, due, num, bank, note, save]);
+}
+async function cashCheque(c) {
+  try {
+    await clearCheque(state.uid, c, { amount: c.amount, date: todayStr(), note: c.party || "" });
+    toast(c.dir === "in" ? "تم التحصيل وتسجيل دخل ✓" : "تم الدفع وتسجيل مصروف ✓", "ok");
+  } catch (e) { showSaveError(e); }
+}
+async function revertCheque(c) { try { await unclearCheque(state.uid, c); toast("أُعيد إلى معلّق (وحُذفت العملية) ✓", "ok"); } catch (e) { showSaveError(e); } }
+async function bounceCheque(c) { try { await updateItem(state.uid, "cheques", c.id, { status: "bounced" }); toast("حُدِّد كشيك مرتجع", "ok"); } catch (e) { showSaveError(e); } }
+async function unbounceCheque(c) { try { await updateItem(state.uid, "cheques", c.id, { status: "pending" }); toast("أُعيد إلى معلّق ✓", "ok"); } catch (e) { showSaveError(e); } }
+async function removeCheque(c) {
+  const linkedTx = c.txId ? state.tx.find((t) => t.id === c.txId) : null;
+  try { await deleteChequeDeep(state.uid, c); toastUndo("تم حذف الشيك", () => restoreCheque(state.uid, c, linkedTx)); }
+  catch (e) { showSaveError(e); }
+}
+function checkChequeReminders() {
+  if (!state.notify || !state.notifyBills) return;
+  for (const c of state.cheques) {
+    if (c.status !== "pending") continue;
+    const dleft = daysUntil(c.due);
+    if (dleft < 0 || dleft > state.billsLeadDays) continue;
+    const key = `${c.id}:${c.due}`;
+    if (state._notifiedCheques.has(key)) continue;
+    state._notifiedCheques.add(key);
+    const when = dleft === 0 ? "اليوم" : `خلال ${dleft} يوم`;
+    notifyUser("تذكير شيك 🧾", `${c.dir === "in" ? "تحصيل" : "دفع"} شيك «${c.party || ""}» ${when}: ${fmtMoney(c.amount)}`);
   }
 }
 
@@ -973,7 +1128,7 @@ function exportBackup() {
     app: "ma7fazti", version: 2, exportedAt: new Date().toISOString(), cur: state.currency,
     tx: cleanForExport(state.tx), budgets: cleanForExport(state.budgets),
     goals: cleanForExport(state.goals), debts: cleanForExport(state.debts),
-    recurring: cleanForExport(state.recurring),
+    recurring: cleanForExport(state.recurring), cheques: cleanForExport(state.cheques),
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const a = el("a", { href: URL.createObjectURL(blob), download: `mahfazti-backup-${todayStr()}.json` });
@@ -1047,6 +1202,16 @@ async function importData(data, tag) {
       kind: r.kind === "income" ? "income" : "expense",
       amount: Number(parseAmount(r.amount)) || 0, category: r.category || "أخرى",
       day, note: r.note || "", active: r.active !== false, startMonth: r.startMonth || monthKey(todayStr()),
+    });
+  }
+  const cheques = Array.isArray(data.cheques) ? data.cheques : [];
+  for (let i = 0; i < cheques.length; i++) {
+    const c = cheques[i];
+    const status = ["pending", "cleared", "bounced"].includes(c.status) ? c.status : "pending";
+    await setItem(state.uid, "cheques", `${tag}_chq_${c.id ?? i}`, {
+      dir: c.dir === "out" ? "out" : "in", amount: Number(parseAmount(c.amount)) || 0,
+      party: c.party || "", due: (c.due || todayStr()).slice(0, 10), status,
+      number: c.number || "", bank: c.bank || "", note: c.note || "",
     });
   }
 }
@@ -1146,7 +1311,7 @@ function boot() {
     } else {
       stopSubscriptions();
       state.uid = null; state.user = null;
-      state.tx = []; state.budgets = []; state.goals = []; state.debts = []; state.recurring = [];
+      state.tx = []; state.budgets = []; state.goals = []; state.debts = []; state.recurring = []; state.cheques = [];
       showAuth();
     }
   });

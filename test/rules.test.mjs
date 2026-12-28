@@ -93,6 +93,22 @@ await t("المالك يحفظ المظهر والأرقام في meta", () =>
   assertSucceeds(setDoc(doc(aliceDb, "users/alice/meta/settings"),
     { currency: "₪", theme: "light", numerals: "ar", notify: true })));
 
+await t("المالك ينشئ شيكاً صحيحاً", () =>
+  assertSucceeds(setDoc(doc(aliceDb, "users/alice/cheques/c1"),
+    { dir: "in", amount: 1500, party: "شركة", due: "2027-01-15", status: "pending", number: "123", bank: "بنك" })));
+
+await t("رفض شيك باتجاه غير صالح", () =>
+  assertFails(setDoc(doc(aliceDb, "users/alice/cheques/c2"),
+    { dir: "both", amount: 100, party: "س", due: "2027-01-01", status: "pending" })));
+
+await t("رفض شيك بحالة غير صالحة", () =>
+  assertFails(setDoc(doc(aliceDb, "users/alice/cheques/c3"),
+    { dir: "out", amount: 100, party: "س", due: "2027-01-01", status: "hacked" })));
+
+await t("مستخدم آخر لا يصل لشيكات غيره (مرفوض)", () =>
+  assertFails(setDoc(doc(bobDb, "users/alice/cheques/c4"),
+    { dir: "in", amount: 100, party: "س", due: "2027-01-01", status: "pending" })));
+
 await env.cleanup();
 console.log(`\nالنتيجة: ${passed} ناجح، ${failed} فاشل`);
 process.exit(failed ? 1 : 0);

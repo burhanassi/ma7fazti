@@ -75,6 +75,20 @@ service cloud.firestore {
           && isNum(d().total) && d().total >= 0
           && isNum(d().paid);
       }
+
+      // الشيكات (واردة/صادرة)
+      match /cheques/{cId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && d().dir in ['in','out']
+          && isNum(d().amount) && d().amount >= 0
+          && isStr(d().party) && d().party.size() <= 80
+          && d().due is string && d().due.size() <= 10
+          && d().status in ['pending','cleared','bounced']
+          && (!('number' in d()) || (d().number is string && d().number.size() <= 40))
+          && (!('bank' in d()) || (d().bank is string && d().bank.size() <= 60))
+          && (!('note' in d()) || (d().note is string && d().note.size() <= 500));
+      }
     }
 
     // أي شيء آخر مرفوض

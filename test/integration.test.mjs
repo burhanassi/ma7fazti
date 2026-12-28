@@ -91,6 +91,25 @@ await t("نقل البيانات لا يُكرّر عند التكرار (معر
   assert(matches.length === 1, "تكرّر المستند");
 });
 
+await t("تحصيل شيك ينشئ عملية ويحدّث الحالة معاً", async () => {
+  const ch = await addDoc(col("cheques"), { dir: "in", amount: 2000, party: "شركة", due: "2027-01-10", status: "pending" });
+  const b1 = writeBatch(db);
+  const txRef = doc(col("tx"));
+  b1.set(txRef, { kind: "income", amount: 2000, category: "شيك", date: "2026-12-28", note: "شركة", link: { chequeId: ch.id }, cheque: true });
+  b1.update(ref("cheques", ch.id), { status: "cleared", txId: txRef.id });
+  await b1.commit();
+  const c = await getDoc(ref("cheques", ch.id));
+  assert(c.data().status === "cleared" && c.data().txId === txRef.id, "لم تُحدَّث حالة الشيك");
+  assert((await getDoc(ref("tx", txRef.id))).exists(), "لم تُنشأ العملية");
+  // تراجع: يحذف العملية ويعيد الحالة
+  const b2 = writeBatch(db);
+  b2.delete(ref("tx", txRef.id));
+  b2.update(ref("cheques", ch.id), { status: "pending", txId: null });
+  await b2.commit();
+  assert(!(await getDoc(ref("tx", txRef.id))).exists(), "لم تُحذف العملية عند التراجع");
+  assert((await getDoc(ref("cheques", ch.id))).data().status === "pending", "لم تُعَد الحالة");
+});
+
 await env.cleanup();
 console.log(`\nالنتيجة: ${pass} ناجح، ${fail} فاشل`);
 process.exit(fail ? 1 : 0);
