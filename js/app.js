@@ -263,6 +263,26 @@ async function enableNotifications() {
   toast("تم تفعيل الإشعارات ✓", "ok");
   return true;
 }
+// إشعار تجريبي فوري (للتأكد أن الإشعارات تصل على هذا الجهاز)
+async function testNotification() {
+  if (!("Notification" in window)) {
+    if (isIOS() && !isStandalone())
+      toast("على الآيفون: ثبّت التطبيق على الشاشة الرئيسية وافتحه من هناك لتعمل الإشعارات (iOS 16.4+).", "err");
+    else
+      toast("متصفحك لا يدعم الإشعارات. استخدم Chrome أو ثبّت التطبيق على الشاشة الرئيسية.", "err");
+    return;
+  }
+  let perm = Notification.permission;
+  if (perm === "default") perm = await Notification.requestPermission();
+  if (perm !== "granted") { toast("لم تُمنح صلاحية الإشعارات. فعّلها من إعدادات المتصفح للموقع.", "err"); return; }
+  try {
+    const reg = await (navigator.serviceWorker && navigator.serviceWorker.ready);
+    if (reg && reg.showNotification)
+      await reg.showNotification("تجربة إشعار 🔔", { body: "الإشعارات تعمل بنجاح ✓", icon: "./icons/icon-192.png", lang: "ar", dir: "rtl" });
+    else new Notification("تجربة إشعار 🔔", { body: "الإشعارات تعمل بنجاح ✓" });
+    toast("أُرسل إشعار تجريبي ✓", "ok");
+  } catch (e) { toast("تعذّر إرسال الإشعار: " + (e.message || e), "err"); }
+}
 async function notifyUser(title, body) {
   if (!state.notify) return;
   if (!("Notification" in window) || Notification.permission !== "granted") return;
@@ -888,13 +908,14 @@ function renderSettings(scr) {
   // الإشعارات
   const notifCard = el("div", { class: "card" }, [el("h3", { text: "الإشعارات" })]);
   if (!state.notify) {
-    notifCard.append(el("p", { class: "muted small", text: "تنبيهك عند تجاوز الميزانية وقرب موعد الفواتير. تظهر عند فتح التطبيق (الإشعار في الخلفية يحتاج خطة مدفوعة)." }));
+    notifCard.append(el("p", { class: "muted small", text: "تنبيهك عند تجاوز الميزانية وقرب موعد الفواتير والشيكات. تظهر عند فتح التطبيق (الإشعار في الخلفية يحتاج خطة مدفوعة)." }));
     notifCard.append(el("button", { class: "btn", text: "🔔 تفعيل الإشعارات", onclick: enableNotifications }));
   } else {
     notifCard.append(switchRow("تنبيه تجاوز الميزانية", state.notifyBudget, (on) => saveSetting({ notifyBudget: on })));
-    notifCard.append(switchRow("تذكير الفواتير المتكررة", state.notifyBills, (on) => saveSetting({ notifyBills: on })));
+    notifCard.append(switchRow("تذكير الفواتير والشيكات", state.notifyBills, (on) => saveSetting({ notifyBills: on })));
     notifCard.append(el("button", { class: "btn sec", style: "margin-top:8px", text: "إيقاف الإشعارات", onclick: () => saveSetting({ notify: false }) }));
   }
+  notifCard.append(el("button", { class: "btn ghost", style: "margin-top:8px", text: "🔔 إرسال إشعار تجريبي", onclick: testNotification }));
   scr.append(notifCard);
 
   // العمليات المتكررة
