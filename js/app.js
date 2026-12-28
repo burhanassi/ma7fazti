@@ -49,6 +49,40 @@ const CATS = {
 };
 const CUR_LIST = [["₪", "شيكل ₪"], ["JOD", "دينار JOD"], ["$", "دولار $"], ["€", "يورو €"]];
 
+// ---------- أيقونات خطّية (SVG أحادية اللون) ----------
+function svgIcon(parts, size = 20) {
+  const svg = svgEl("svg", { viewBox: "0 0 24 24", width: size, height: size, fill: "none",
+    stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round" });
+  for (const p of parts) svg.append(typeof p === "string" ? svgEl("path", { d: p }) : svgEl(p.t, p.a));
+  return svg;
+}
+const KIND_ICON = {
+  income: { color: "var(--green)", parts: ["M12 4v9", "m8 9 4 4 4-4", "M5 14v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"] },
+  expense: { color: "var(--red)", parts: ["M12 13V4", "m8 8 4-4 4 4", "M5 14v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"] },
+  saving: { color: "var(--saving)", parts: [{ t: "rect", a: { x: 4, y: 5, width: 16, height: 14, rx: 2 } }, { t: "circle", a: { cx: 12, cy: 12, r: 2.6 } }, "M16.5 12h1.5"] },
+  debtpay: { color: "var(--red)", parts: [{ t: "rect", a: { x: 3, y: 6, width: 18, height: 12, rx: 2 } }, "M3 10h18"] },
+};
+function txIcon(kind) { return svgIcon((KIND_ICON[kind] || KIND_ICON.expense).parts); }
+function brandMark(size = 56) {
+  return svgIcon([
+    "M6 4h11a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H6z",
+    "M6 4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2",
+    "M9 8h7", "M9 12h7",
+  ], size);
+}
+function fingerprintIcon() {
+  return svgIcon([
+    "M12 4a6 6 0 0 0-6 6v2", "M6 16c0 1.1.2 2.1.6 3",
+    "M18 10v3c0 1.9-.4 3.7-1.1 5.3", "M9 10a3 3 0 0 1 6 0v4c0 1.2-.2 2.3-.7 3.3", "M12 11v4",
+  ], 24);
+}
+function backspaceIcon() {
+  return svgIcon([
+    { t: "path", a: { d: "M20 6H9.6a1 1 0 0 0-.72.3L3.5 11.3a1 1 0 0 0 0 1.4l5.4 5.4a1 1 0 0 0 .72.3H20a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1z" } },
+    "m18 9.5-5 5", "m13 9.5 5 5",
+  ], 24);
+}
+
 // ---------- الحالة ----------
 const state = {
   uid: null, user: null, currency: "₪", month: monthKey(),
@@ -234,7 +268,7 @@ function applySettings(s) {
 function applyTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme === "light" ? "light" : "dark");
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", theme === "light" ? "#eef1f7" : "#0f1420");
+  if (meta) meta.setAttribute("content", theme === "light" ? "#f3eee1" : "#17150f");
   try { localStorage.setItem(THEME_KEY, theme); } catch {}
 }
 async function saveSetting(patch) {
@@ -281,8 +315,8 @@ async function testNotification() {
   try {
     const reg = await (navigator.serviceWorker && navigator.serviceWorker.ready);
     if (reg && reg.showNotification)
-      await reg.showNotification("تجربة إشعار 🔔", { body: "الإشعارات تعمل بنجاح ✓", icon: "./icons/icon-192.png", lang: "ar", dir: "rtl" });
-    else new Notification("تجربة إشعار 🔔", { body: "الإشعارات تعمل بنجاح ✓" });
+      await reg.showNotification("تجربة إشعار", { body: "الإشعارات تعمل بنجاح ✓", icon: "./icons/icon-192.png", lang: "ar", dir: "rtl" });
+    else new Notification("تجربة إشعار", { body: "الإشعارات تعمل بنجاح ✓" });
     toast("أُرسل إشعار تجريبي ✓", "ok");
   } catch (e) { toast("تعذّر إرسال الإشعار: " + (e.message || e), "err"); }
 }
@@ -308,8 +342,8 @@ function checkBudgetAlerts() {
     const key = `${b.category}:${ym}:${level}`;
     if (state._notifiedBudget.has(key)) continue;
     state._notifiedBudget.add(key);
-    if (level === "over") notifyUser("تجاوزت الميزانية ⚠️", `فئة «${b.category}»: ${fmtMoney(spent)} من ${fmtMoney(limit)}`);
-    else notifyUser("اقتربت من حد الميزانية 🔔", `فئة «${b.category}»: ${Math.round(pct * 100)}%`);
+    if (level === "over") notifyUser("تجاوزت الميزانية", `فئة «${b.category}»: ${fmtMoney(spent)} من ${fmtMoney(limit)}`);
+    else notifyUser("اقتربت من حد الميزانية", `فئة «${b.category}»: ${Math.round(pct * 100)}%`);
   }
 }
 // تذكير الفواتير/العمليات المتكررة قبل الاستحقاق
@@ -402,15 +436,15 @@ function renderHome(scr) {
     const limit = Number(b.limit) || 0;
     if (limit <= 0) continue;
     const pct = spent / limit;
-    if (pct >= 1) alerts.push(el("div", { class: "alert over", text: `⚠️ تجاوزت ميزانية «${b.category}»: ${fmtMoney(spent)} من ${fmtMoney(limit)}` }));
-    else if (pct >= 0.8) alerts.push(el("div", { class: "alert warn", text: `🔔 اقتربت من حد «${b.category}»: ${Math.round(pct * 100)}%` }));
+    if (pct >= 1) alerts.push(el("div", { class: "alert over", text: `تجاوزت ميزانية «${b.category}»: ${fmtMoney(spent)} من ${fmtMoney(limit)}` }));
+    else if (pct >= 0.8) alerts.push(el("div", { class: "alert warn", text: `اقتربت من حد «${b.category}»: ${Math.round(pct * 100)}%` }));
   }
   // تنبيهات الشيكات القريبة
   for (const c of state.cheques) {
     if (c.status !== "pending") continue;
     const dleft = daysUntil(c.due);
-    if (dleft < 0) alerts.push(el("div", { class: "alert over", text: `🧾 شيك ${c.dir === "in" ? "لك" : "عليك"} متأخّر «${c.party}»: ${fmtMoney(c.amount)}` }));
-    else if (dleft <= 7) alerts.push(el("div", { class: "alert warn", text: `🧾 شيك ${c.dir === "in" ? "لك" : "عليك"} «${c.party}» ${dleft === 0 ? "يستحق اليوم" : "خلال " + nf(dleft) + " يوم"}: ${fmtMoney(c.amount)}` }));
+    if (dleft < 0) alerts.push(el("div", { class: "alert over", text: `شيك ${c.dir === "in" ? "لك" : "عليك"} متأخّر «${c.party}»: ${fmtMoney(c.amount)}` }));
+    else if (dleft <= 7) alerts.push(el("div", { class: "alert warn", text: `شيك ${c.dir === "in" ? "لك" : "عليك"} «${c.party}» ${dleft === 0 ? "يستحق اليوم" : "خلال " + nf(dleft) + " يوم"}: ${fmtMoney(c.amount)}` }));
   }
   if (alerts.length) scr.append(el("div", { class: "card" }, [el("h3", { text: "تنبيهات" }), ...alerts]));
 
@@ -435,7 +469,7 @@ function txRow(t) {
   const isIncome = t.kind === "income";
   const isSaving = t.kind === "saving";
   const isDebt = t.kind === "debtpay";
-  const icon = isIncome ? "➕" : isSaving ? "🏦" : isDebt ? "💳" : "➖";
+  const iconColor = (KIND_ICON[t.kind] || KIND_ICON.expense).color;
   const title = isSaving ? ("إيداع ادخار" + (t.category ? " — " + t.category : ""))
               : isDebt ? ("تسديد دين" + (t.category ? " — " + t.category : ""))
               : (t.category || "بدون فئة");
@@ -443,7 +477,7 @@ function txRow(t) {
   const amtCls = isIncome ? "plus" : "minus";
   const sign = isIncome ? "+" : "−";
   const row = el("div", { class: "item" }, [
-    el("div", { class: "tag", text: icon }),
+    el("div", { class: "tag", style: `color:${iconColor}` }, [txIcon(t.kind)]),
     el("div", { class: "mid" }, [
       el("div", { class: "t" }, [title,
         t.auto ? el("span", { class: "pill auto", text: "تلقائي", style: "margin-inline-start:6px" }) : null,
@@ -524,8 +558,8 @@ function renderBudgets(scr) {
         el("span", { class: "muted small", text: `${Math.round(pct * 100)}%` }),
       ]),
       el("div", { class: `bar ${cls}` }, [el("span", { style: `width:${Math.min(100, pct * 100)}%` })]),
-      pct >= 1 ? el("div", { class: "alert over", text: "⚠️ تجاوزت الحد الشهري" })
-        : pct >= 0.8 ? el("div", { class: "alert warn", text: "🔔 اقتربت من الحد (80%+)" }) : null,
+      pct >= 1 ? el("div", { class: "alert over", text: "تجاوزت الحد الشهري" })
+        : pct >= 0.8 ? el("div", { class: "alert warn", text: "اقتربت من الحد (80%+)" }) : null,
     ]);
     scr.append(card);
   }
@@ -638,10 +672,10 @@ function chequeCard(c) {
     actions.push(el("button", { class: "btn sm sec", text: "تعديل", onclick: () => openChequeForm(c) }));
     actions.push(el("button", { class: "btn sm danger", text: "حذف", onclick: () => removeCheque(c) }));
   } else if (c.status === "cleared") {
-    actions.push(el("button", { class: "btn sm sec", text: "↩ تراجع", onclick: () => revertCheque(c) }));
+    actions.push(el("button", { class: "btn sm sec", text: "تراجع", onclick: () => revertCheque(c) }));
     actions.push(el("button", { class: "btn sm danger", text: "حذف", onclick: () => removeCheque(c) }));
   } else {
-    actions.push(el("button", { class: "btn sm sec", text: "↺ إلى معلّق", onclick: () => unbounceCheque(c) }));
+    actions.push(el("button", { class: "btn sm sec", text: "إلى معلّق", onclick: () => unbounceCheque(c) }));
     actions.push(el("button", { class: "btn sm danger", text: "حذف", onclick: () => removeCheque(c) }));
   }
   return el("div", { class: "card", style: "margin:10px 0" }, [
@@ -714,7 +748,7 @@ function checkChequeReminders() {
     if (state._notifiedCheques.has(key)) continue;
     state._notifiedCheques.add(key);
     const when = dleft === 0 ? "اليوم" : `خلال ${dleft} يوم`;
-    notifyUser("تذكير شيك 🧾", `${c.dir === "in" ? "تحصيل" : "دفع"} شيك «${c.party || ""}» ${when}: ${fmtMoney(c.amount)}`);
+    notifyUser("تذكير شيك", `${c.dir === "in" ? "تحصيل" : "دفع"} شيك «${c.party || ""}» ${when}: ${fmtMoney(c.amount)}`);
   }
 }
 
@@ -722,7 +756,7 @@ function checkChequeReminders() {
 //  التقارير والرسوم البيانية (SVG بلا مكتبات)
 // =============================================================
 const SVGNS = "http://www.w3.org/2000/svg";
-const PALETTE = ["#3b82f6", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#06b6d4", "#ec4899", "#84cc16", "#f97316", "#14b8a6"];
+const PALETTE = ["#1f6b4a", "#a83a2c", "#3f6692", "#8a6410", "#6b8e23", "#9c5a3c", "#2f7d6b", "#845ec2", "#b7791f", "#4a7c59"];
 function svgEl(tag, attrs = {}, children = []) {
   const n = document.createElementNS(SVGNS, tag);
   for (const [k, v] of Object.entries(attrs)) { if (v == null) continue; n.setAttribute(k, v); }
@@ -792,12 +826,12 @@ function renderReports(scr) {
   scr.append(el("div", { class: "card" }, [
     el("h3", { text: "الدخل والمصاريف (آخر 6 أشهر)" }),
     lineChart(months.map((mm) => nf(mm.slice(5))), [
-      { name: "دخل", color: "#22c55e", points: inc },
-      { name: "مصاريف", color: "#ef4444", points: exp },
+      { name: "دخل", color: "#2f9e6a", points: inc },
+      { name: "مصاريف", color: "#bb4a39", points: exp },
     ]),
     el("div", { class: "legend" }, [
-      el("div", { class: "lg" }, [el("span", { class: "dot", style: "background:#22c55e" }), el("span", { text: "الدخل" })]),
-      el("div", { class: "lg" }, [el("span", { class: "dot", style: "background:#ef4444" }), el("span", { text: "المصاريف" })]),
+      el("div", { class: "lg" }, [el("span", { class: "dot", style: "background:#2f9e6a" }), el("span", { text: "الدخل" })]),
+      el("div", { class: "lg" }, [el("span", { class: "dot", style: "background:#bb4a39" }), el("span", { text: "المصاريف" })]),
     ]),
   ]));
 
@@ -912,13 +946,13 @@ function renderSettings(scr) {
   const notifCard = el("div", { class: "card" }, [el("h3", { text: "الإشعارات" })]);
   if (!state.notify) {
     notifCard.append(el("p", { class: "muted small", text: "تنبيهك عند تجاوز الميزانية وقرب موعد الفواتير والشيكات. تظهر عند فتح التطبيق (الإشعار في الخلفية يحتاج خطة مدفوعة)." }));
-    notifCard.append(el("button", { class: "btn", text: "🔔 تفعيل الإشعارات", onclick: enableNotifications }));
+    notifCard.append(el("button", { class: "btn", text: "تفعيل الإشعارات", onclick: enableNotifications }));
   } else {
     notifCard.append(switchRow("تنبيه تجاوز الميزانية", state.notifyBudget, (on) => saveSetting({ notifyBudget: on })));
     notifCard.append(switchRow("تذكير الفواتير والشيكات", state.notifyBills, (on) => saveSetting({ notifyBills: on })));
     notifCard.append(el("button", { class: "btn sec", style: "margin-top:8px", text: "إيقاف الإشعارات", onclick: () => saveSetting({ notify: false }) }));
   }
-  notifCard.append(el("button", { class: "btn ghost", style: "margin-top:8px", text: "🔔 إرسال إشعار تجريبي", onclick: testNotification }));
+  notifCard.append(el("button", { class: "btn ghost", style: "margin-top:8px", text: "إرسال إشعار تجريبي", onclick: testNotification }));
   scr.append(notifCard);
 
   // قفل التطبيق
@@ -926,12 +960,12 @@ function renderSettings(scr) {
   const lockCard = el("div", { class: "card" }, [el("h3", { text: "قفل التطبيق" })]);
   if (!lk || !lk.enabled) {
     lockCard.append(el("p", { class: "muted small", text: "اقفل الواجهة برمز سري، مع إمكانية الفتح بالبصمة/الوجه. (قفل على هذا الجهاز)" }));
-    lockCard.append(el("button", { class: "btn", text: "🔒 تفعيل القفل", onclick: () => setPinFlow(false) }));
+    lockCard.append(el("button", { class: "btn", text: "تفعيل القفل", onclick: () => setPinFlow(false) }));
   } else {
     lockCard.append(el("button", { class: "btn sec", text: "تغيير الرمز", onclick: () => setPinFlow(true) }));
     if (webauthnSupported()) {
       if (lk.bioCredId) lockCard.append(el("button", { class: "btn sec", style: "margin-top:8px", text: "إلغاء الفتح بالبصمة/الوجه", onclick: disableBio }));
-      else lockCard.append(el("button", { class: "btn sec", style: "margin-top:8px", text: "🔑 تفعيل الفتح بالبصمة/الوجه", onclick: enableBiometric }));
+      else lockCard.append(el("button", { class: "btn sec", style: "margin-top:8px", text: "تفعيل الفتح بالبصمة/الوجه", onclick: enableBiometric }));
     }
     lockCard.append(el("button", { class: "btn danger", style: "margin-top:8px", text: "إيقاف القفل", onclick: disableLock }));
   }
@@ -946,7 +980,7 @@ function renderSettings(scr) {
   if (!state.recurring.length) recCard.append(el("div", { class: "empty", text: "لا عمليات متكررة بعد." }));
   for (const r of state.recurring) {
     recCard.append(el("div", { class: "item" }, [
-      el("div", { class: "tag", text: r.kind === "income" ? "➕" : "➖" }),
+      el("div", { class: "tag", style: `color:${(KIND_ICON[r.kind] || KIND_ICON.expense).color}` }, [txIcon(r.kind === "income" ? "income" : "expense")]),
       el("div", { class: "mid" }, [
         el("div", { class: "t", text: `${r.category || "عملية"}${r.active === false ? " (متوقفة)" : ""}` }),
         el("div", { class: "s", text: `كل شهر يوم ${nf(r.day)} · ${fmtMoney(r.amount)}` }),
@@ -963,8 +997,8 @@ function renderSettings(scr) {
   scr.append(el("div", { class: "card" }, [
     el("h3", { text: "نسخة احتياطية" }),
     el("div", { class: "btns" }, [
-      el("button", { class: "btn sec", text: "⬇️ تصدير JSON", onclick: exportBackup }),
-      el("button", { class: "btn sec", text: "⬆️ استيراد", onclick: importBackupPrompt }),
+      el("button", { class: "btn sec", text: "تصدير نسخة (JSON)", onclick: exportBackup }),
+      el("button", { class: "btn sec", text: "استيراد نسخة", onclick: importBackupPrompt }),
     ]),
   ]));
   // معلومات
@@ -1459,13 +1493,13 @@ function showLockOverlay() {
   const keypad = el("div", { class: "keypad" });
   for (let i = 1; i <= 9; i++) keypad.append(el("button", { class: "key", text: nf(i), onclick: () => press(String(i)) }));
   keypad.append(lk.bioCredId
-    ? el("button", { class: "key fn", text: "🔑", onclick: () => bioUnlock(ov, cleanup) })
+    ? el("button", { class: "key fn", onclick: () => bioUnlock(ov, cleanup) }, [fingerprintIcon()])
     : el("span", { class: "key ghostkey" }));
   keypad.append(el("button", { class: "key", text: nf(0), onclick: () => press("0") }));
-  keypad.append(el("button", { class: "key fn", text: "⌫", onclick: back }));
+  keypad.append(el("button", { class: "key fn", onclick: back }, [backspaceIcon()]));
 
   box.append(
-    el("div", { class: "lock-logo", text: "👛" }),
+    el("div", { class: "lock-logo" }, [brandMark(46)]),
     el("h2", { class: "lock-title", text: "محفظتي" }),
     el("p", { class: "muted small", style: "text-align:center; margin:0", text: "أدخل رمز القفل" }),
     dots, msg, keypad,

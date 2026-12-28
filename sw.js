@@ -1,10 +1,11 @@
 // عامل الخدمة — يتيح فتح التطبيق دون إنترنت
-const CACHE = "mahfazti-v7";
+const CACHE = "mahfazti-v8";
 
 // ملفات واجهة التطبيق (مسارات نسبية لتعمل من مسار فرعي على GitHub Pages)
 const SHELL = [
   "./",
   "./index.html",
+  "./css/tokens.css",
   "./css/styles.css",
   "./js/app.js",
   "./js/firebase.js",
