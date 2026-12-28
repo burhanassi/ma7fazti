@@ -53,7 +53,7 @@ const state = {
   tx: [], budgets: [], goals: [], debts: [], recurring: [],
   tab: "home",
   // الإعدادات
-  theme: "dark", numerals: "en",
+  theme: "light", numerals: "en",
   notify: false, notifyBudget: true, notifyBills: true, billsLeadDays: 3,
   // الفلترة والتقارير
   filter: { q: "", type: "all", allMonths: false },
@@ -685,7 +685,7 @@ function renderSettings(scr) {
   // المظهر والأرقام
   scr.append(el("div", { class: "card" }, [
     el("h3", { text: "المظهر" }),
-    switchRow("مظهر فاتح", state.theme === "light", (on) => { const theme = on ? "light" : "dark"; applyTheme(theme); saveSetting({ theme }); }),
+    switchRow("الوضع الداكن", state.theme === "dark", (on) => { const theme = on ? "dark" : "light"; applyTheme(theme); saveSetting({ theme }); }),
     switchRow("إظهار الأرقام بالعربية (٠١٢٣)", state.numerals === "ar", (on) => saveSetting({ numerals: on ? "ar" : "en" })),
   ]));
 
@@ -1131,7 +1131,7 @@ function showApp() {
 
 function boot() {
   // طبّق المظهر فوراً قبل كل شيء (من آخر اختيار محفوظ محلياً)
-  try { applyTheme(localStorage.getItem(THEME_KEY) || "dark"); } catch {}
+  try { applyTheme(localStorage.getItem(THEME_KEY) || "light"); } catch {}
   setupAuthUI();
   setupNav();
   if (!isConfigured) { showAuth(); return; }

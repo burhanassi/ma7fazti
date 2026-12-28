@@ -40,10 +40,11 @@ const title = await page.textContent("#authView h1");
 check("العنوان «محفظتي»", (title || "").includes("محفظتي"));
 const dir = await page.getAttribute("html", "dir");
 check("اتجاه الصفحة RTL", dir === "rtl");
+// إعدادات Firebase مضبوطة الآن ⇒ لا لافتة إعداد، وزر الدخول مفعّل
 const bannerVisible = await page.isVisible(".banner");
-check("لافتة ضبط Firebase ظاهرة (الإعداد غير مكتمل)", bannerVisible);
+check("لا لافتة إعداد (firebaseConfig مضبوط)", !bannerVisible);
 const submitDisabled = await page.getAttribute("#authSubmit", "disabled");
-check("زر الدخول معطّل قبل الإعداد", submitDisabled !== null);
+check("زر الدخول مفعّل", submitDisabled === null);
 
 // تبويب «حساب جديد» يعمل
 await page.click('#authTabs button[data-at="register"]');
