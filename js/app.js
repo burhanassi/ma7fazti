@@ -9,7 +9,7 @@ import {
   readLegacyDoc, readMeta, writeMeta,
 } from "./firebase.js";
 import {
-  parseAmount, fmtMoneyS, fmtNum, normalizeDigits, todayStr, monthKey, addMonth, monthLabel,
+  parseAmount, fmtMoneyS, fmtNumber, fmtNum, normalizeDigits, todayStr, monthKey, addMonth, monthLabel,
   summaryOf, spentByCategoryOf, recurringDue, recurringUpcoming,
 } from "./utils.js";
 
@@ -19,6 +19,7 @@ const LEGACY_KEY = "my-finance-v1";
 const THEME_KEY = "mahfazti-theme";
 const LOCK_KEY = "mahfazti-lock";
 const fmtMoney = (n) => fmtMoneyS(state.currency, n, state.numerals);
+const fmtAmount = (n) => fmtNumber(n, state.numerals);
 const nf = (n) => fmtNum(n, state.numerals);
 
 // بناء عناصر DOM بأمان (نستخدم textContent لمنع XSS)
@@ -448,7 +449,6 @@ function renderHome(scr) {
   }
   if (alerts.length) scr.append(el("div", { class: "card" }, [el("h3", { text: "تنبيهات" }), ...alerts]));
 
-  // آخر العمليات
   const recent = txOfMonth(state.month).slice().sort(sortTx).slice(0, 6);
   const card = el("div", { class: "card" }, [el("div", { class: "row between" }, [
     el("h3", { text: "آخر العمليات" }),
@@ -484,7 +484,7 @@ function txRow(t) {
         t.recurring ? el("span", { class: "pill rec", text: "متكرر", style: "margin-inline-start:6px" }) : null]),
       sub ? el("div", { class: "s", text: sub }) : null,
     ]),
-    el("div", { class: `amt ${amtCls}`, text: `${sign} ${fmtMoney(t.amount).replace(state.currency + " ", "")}` }),
+    el("div", { class: `amt ${amtCls}`, text: `${sign} ${fmtAmount(t.amount)}` }),
   ]);
   row.addEventListener("click", () => openTxActions(t));
   return row;
@@ -567,7 +567,6 @@ function renderBudgets(scr) {
 
 function renderGoals(scr) {
   scr.innerHTML = "";
-  // الأهداف
   scr.append(el("div", { class: "row between" }, [el("h2", { text: "أهداف الادخار", style: "margin:6px 0" }),
     el("button", { class: "btn sm", text: "＋ هدف", onclick: () => openGoalForm() })]));
   if (!state.goals.length) scr.append(el("div", { class: "card empty", text: "لا أهداف بعد." }));
@@ -586,7 +585,6 @@ function renderGoals(scr) {
       ]),
     ]));
   }
-  // الديون
   scr.append(el("div", { class: "row between" }, [el("h2", { text: "الديون", style: "margin:14px 0 6px" }),
     el("button", { class: "btn sm", text: "＋ دين", onclick: () => openDebtForm() })]));
   if (!state.debts.length) scr.append(el("div", { class: "card empty", text: "لا ديون بعد." }));
@@ -919,13 +917,11 @@ function renderMore(scr) {
 function renderSettings(scr) {
   scr.innerHTML = "";
   scr.append(moreBack());
-  // الحساب
   scr.append(el("div", { class: "card" }, [
     el("h3", { text: "الحساب" }),
     el("p", { class: "muted small", text: state.user ? state.user.email : "" }),
     el("button", { class: "btn danger", text: "تسجيل الخروج", onclick: async () => { await logout(); } }),
   ]));
-  // العملة
   const sel = el("select", {}, CUR_LIST.map(([v, l]) => {
     const o = el("option", { value: v, text: l }); if (v === state.currency) o.selected = true; return o;
   }));
@@ -935,14 +931,12 @@ function renderSettings(scr) {
     el("p", { class: "muted small", text: "تغيير العملة يغيّر الرمز فقط ولا يحوّل المبالغ." }),
     el("div", { class: "field" }, [sel]),
   ]));
-  // المظهر والأرقام
   scr.append(el("div", { class: "card" }, [
     el("h3", { text: "المظهر" }),
     switchRow("الوضع الداكن", state.theme === "dark", (on) => { const theme = on ? "dark" : "light"; applyTheme(theme); saveSetting({ theme }); }),
     switchRow("إظهار الأرقام بالعربية (٠١٢٣)", state.numerals === "ar", (on) => saveSetting({ numerals: on ? "ar" : "en" })),
   ]));
 
-  // الإشعارات
   const notifCard = el("div", { class: "card" }, [el("h3", { text: "الإشعارات" })]);
   if (!state.notify) {
     notifCard.append(el("p", { class: "muted small", text: "تنبيهك عند تجاوز الميزانية وقرب موعد الفواتير والشيكات. تظهر عند فتح التطبيق (الإشعار في الخلفية يحتاج خطة مدفوعة)." }));
@@ -955,7 +949,6 @@ function renderSettings(scr) {
   notifCard.append(el("button", { class: "btn ghost", style: "margin-top:8px", text: "إرسال إشعار تجريبي", onclick: testNotification }));
   scr.append(notifCard);
 
-  // قفل التطبيق
   const lk = getLock();
   const lockCard = el("div", { class: "card" }, [el("h3", { text: "قفل التطبيق" })]);
   if (!lk || !lk.enabled) {
@@ -971,7 +964,6 @@ function renderSettings(scr) {
   }
   scr.append(lockCard);
 
-  // العمليات المتكررة
   const recCard = el("div", { class: "card" }, [
     el("div", { class: "row between" }, [el("h3", { text: "العمليات المتكررة", style: "margin:0" }),
       el("button", { class: "btn sm", text: "＋ إضافة", onclick: () => openRecurringForm() })]),
@@ -993,7 +985,6 @@ function renderSettings(scr) {
   }
   scr.append(recCard);
 
-  // النسخ الاحتياطي
   scr.append(el("div", { class: "card" }, [
     el("h3", { text: "نسخة احتياطية" }),
     el("div", { class: "btns" }, [
@@ -1001,7 +992,6 @@ function renderSettings(scr) {
       el("button", { class: "btn sec", text: "استيراد نسخة", onclick: importBackupPrompt }),
     ]),
   ]));
-  // معلومات
   scr.append(el("div", { class: "card" }, [
     el("h3", { text: "عن التطبيق" }),
     el("p", { class: "muted small", text: "محفظتي — بياناتك محفوظة في حسابك على Firebase وتعمل دون إنترنت وتتزامن عند عودته." }),
@@ -1020,6 +1010,23 @@ function catSelect(kind, current) {
   const opts = CATS[kind].map((c) => { const o = el("option", { value: c, text: c }); if (c === current) o.selected = true; return o; });
   return el("select", { id: "f_cat" }, opts);
 }
+// مُنتقي النوع (مصروف/دخل) + قائمة الفئة المرتبطة به — مشترك بين نموذجي العملية والمتكررة
+function kindCategoryPicker(initialKind, currentCategory) {
+  let kind = initialKind === "income" ? "income" : "expense";
+  const seg = el("div", { class: "seg" }, [
+    el("button", { text: "مصروف", dataset: { k: "expense" } }),
+    el("button", { text: "دخل", dataset: { k: "income" } }),
+  ]);
+  const catWrap = el("div", { class: "field" }, [el("label", { text: "الفئة" })]);
+  const refresh = () => {
+    seg.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.k === kind));
+    catWrap.querySelectorAll("select").forEach((x) => x.remove());
+    catWrap.append(catSelect(kind, currentCategory));
+  };
+  seg.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { kind = b.dataset.k; refresh(); }));
+  refresh();
+  return { seg, catWrap, getKind: () => kind };
+}
 function switchRow(label, checked, onChange) {
   const input = el("input", { type: "checkbox" }); input.checked = checked;
   input.addEventListener("change", () => onChange(input.checked));
@@ -1031,19 +1038,7 @@ function switchRow(label, checked, onChange) {
 
 // --- عملية متكررة ---
 function openRecurringForm(existing) {
-  let kind = existing ? (existing.kind === "income" ? "income" : "expense") : "expense";
-  const seg = el("div", { class: "seg" }, [
-    el("button", { text: "مصروف", dataset: { k: "expense" } }),
-    el("button", { text: "دخل", dataset: { k: "income" } }),
-  ]);
-  const catWrap = el("div", { class: "field" }, [el("label", { text: "الفئة" })]);
-  function refreshSeg() {
-    seg.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.k === kind));
-    catWrap.querySelectorAll("select").forEach((x) => x.remove());
-    catWrap.append(catSelect(kind, existing?.category));
-  }
-  seg.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { kind = b.dataset.k; refreshSeg(); }));
-  refreshSeg();
+  const picker = kindCategoryPicker(existing ? existing.kind : "expense", existing?.category);
 
   const amount = fieldInput("المبلغ", { id: "r_amt", inputmode: "decimal", value: existing ? existing.amount : "", placeholder: "0" });
   const day = fieldInput("يوم الشهر (1 - 28)", { id: "r_day", type: "number", value: existing ? existing.day : "1" });
@@ -1056,7 +1051,7 @@ function openRecurringForm(existing) {
     let d = parseInt(parseAmount($("r_day").value), 10) || 1;
     d = Math.min(28, Math.max(1, d));
     const active = activeChk.querySelector("input").checked;
-    const data = { kind, amount: a, category: $("f_cat").value, day: d, note: $("r_note").value.trim(), active };
+    const data = { kind: picker.getKind(), amount: a, category: $("f_cat").value, day: d, note: $("r_note").value.trim(), active };
     try {
       if (existing) await updateItem(state.uid, "recurring", existing.id, data);
       else await addItem(state.uid, "recurring", { ...data, startMonth: monthKey(todayStr()) });
@@ -1065,7 +1060,7 @@ function openRecurringForm(existing) {
     } catch (e) { showSaveError(e); }
   }});
 
-  openSheet(existing ? "تعديل عملية متكررة" : "عملية متكررة جديدة", [seg, amount, catWrap, day, note, activeChk, save]);
+  openSheet(existing ? "تعديل عملية متكررة" : "عملية متكررة جديدة", [picker.seg, amount, picker.catWrap, day, note, activeChk, save]);
 }
 async function removeRecurring(r) {
   try { await deleteItem(state.uid, "recurring", r.id); toastUndo("حُذفت العملية المتكررة", () => setItem(state.uid, "recurring", r.id, stripMeta(r))); }
@@ -1074,21 +1069,8 @@ async function removeRecurring(r) {
 
 // --- عملية (دخل/مصروف) ---
 function openTxForm(existing) {
-  let kind = existing ? existing.kind : "expense";
-  if (kind !== "income" && kind !== "expense") kind = "expense"; // التلقائي يُعدّل بالحذف فقط
-
-  const seg = el("div", { class: "seg" }, [
-    el("button", { text: "مصروف", dataset: { k: "expense" } }),
-    el("button", { text: "دخل", dataset: { k: "income" } }),
-  ]);
-  const catWrap = el("div", { class: "field" }, [el("label", { text: "الفئة" })]);
-  function refreshSeg() {
-    seg.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.k === kind));
-    catWrap.querySelectorAll("select").forEach((x) => x.remove());
-    catWrap.append(catSelect(kind, existing?.category));
-  }
-  seg.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { kind = b.dataset.k; refreshSeg(); }));
-  refreshSeg();
+  // التلقائي (ادخار/تسديد) يُعدّل بالحذف فقط؛ هنا دخل أو مصروف فقط
+  const picker = kindCategoryPicker(existing ? existing.kind : "expense", existing?.category);
 
   const amount = fieldInput("المبلغ", { id: "f_amt", inputmode: "decimal", value: existing ? existing.amount : "", placeholder: "0" });
   const date = fieldInput("التاريخ", { id: "f_date", type: "date", value: existing ? existing.date : todayStr() });
@@ -1097,7 +1079,7 @@ function openTxForm(existing) {
   const save = el("button", { class: "btn", text: "حفظ", onclick: async () => {
     const a = parseAmount($("f_amt").value);
     if (isNaN(a) || a <= 0) return toast("أدخل مبلغاً صحيحاً.", "err");
-    const data = { kind, amount: a, category: $("f_cat").value, date: $("f_date").value || todayStr(), note: $("f_note").value.trim() };
+    const data = { kind: picker.getKind(), amount: a, category: $("f_cat").value, date: $("f_date").value || todayStr(), note: $("f_note").value.trim() };
     save.disabled = true;
     try {
       if (existing) await updateItem(state.uid, "tx", existing.id, data);
@@ -1112,7 +1094,7 @@ function openTxForm(existing) {
     } catch (e) { save.disabled = false; showSaveError(e); }
   }});
 
-  openSheet(existing ? "تعديل عملية" : "عملية جديدة", [seg, amount, catWrap, date, note, save]);
+  openSheet(existing ? "تعديل عملية" : "عملية جديدة", [picker.seg, amount, picker.catWrap, date, note, save]);
 }
 
 function openTxActions(t) {

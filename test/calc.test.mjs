@@ -1,5 +1,5 @@
 // اختبار دوال الحسابات وقراءة الأرقام العربية
-import { parseAmount, fmtMoneyS, summaryOf, spentByCategoryOf, monthKey, addMonth,
+import { parseAmount, fmtMoneyS, fmtNumber, summaryOf, spentByCategoryOf, monthKey, addMonth,
   toArabicDigits, recurringDue, recurringUpcoming } from "../js/utils.js";
 
 let pass = 0, fail = 0;
@@ -20,6 +20,10 @@ eq("نص غير رقمي", Number.isNaN(parseAmount("abc")), true);
 
 console.log("اختبار التنسيق:");
 eq("تنسيق شيكل", fmtMoneyS("₪", 1234.5), "₪ 1,234.50");
+eq("رقم بلا رمز", fmtNumber(1234.5), "1,234.50");
+eq("رقم بلا رمز (عربي)", fmtNumber(1234.5, "ar"), "١,٢٣٤.٥٠");
+eq("رقم صفر/غير صالح", fmtNumber(NaN), "0.00");
+eq("تنسيق شيكل يساوي رمز+رقم", fmtMoneyS("₪", 980), "₪ " + fmtNumber(980));
 
 console.log("اختبار الملخص:");
 const tx = [

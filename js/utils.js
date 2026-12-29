@@ -27,11 +27,13 @@ const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 export function toArabicDigits(s) { return String(s).replace(/[0-9]/g, (d) => AR_DIGITS[+d]); }
 export function fmtNum(n, numerals = "en") { const s = String(n); return numerals === "ar" ? toArabicDigits(s) : s; }
 
+// رقم مجمّع بخانتين عشريتين بلا رمز عملة (يحترم الأرقام العربية)
+export function fmtNumber(n, numerals = "en") {
+  const s = (Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return numerals === "ar" ? toArabicDigits(s) : s;
+}
 export function fmtMoneyS(symbol, n, numerals = "en") {
-  const v = Number(n) || 0;
-  let s = v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  if (numerals === "ar") s = toArabicDigits(s);
-  return `${symbol} ${s}`;
+  return `${symbol} ${fmtNumber(n, numerals)}`;
 }
 
 export function todayStr(d = new Date()) {
